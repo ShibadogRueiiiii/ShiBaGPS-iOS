@@ -1,0 +1,34 @@
+name: Build ShiBaGPS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned app
+        run: |
+          xcodebuild -project ShiBaGPS.xcodeproj -scheme Locus \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        run: |
+          APP=$(find build -name "*.app" -maxdepth 6 | head -1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
+          zip -r "ShiBaGPS-iOS-${VERSION}.ipa" Payload
+          ls -lh ShiBaGPS-iOS-*.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShiBaGPS-IPA
+          path: ShiBaGPS-iOS-*.ipa
