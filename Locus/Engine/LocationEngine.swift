@@ -58,6 +58,20 @@ enum LocationEngine {
 
     static var isSessionActive: Bool { locationSimulation != nil }
 
+    /// 最近一次連線失敗的原始診斷（階段＋idevice 錯誤碼＋訊息），供握手失敗顯示。
+    private(set) static var lastDiagnostic: String?
+
+    private static func recordDiagnostic(stage: String, error: UnsafeMutablePointer<IdeviceFfiError>) {
+        let code = error.pointee.code
+        let subCode = error.pointee.sub_code
+        var message = ""
+        if let cMessage = error.pointee.message {
+            message = String(cString: cMessage)
+        }
+        lastDiagnostic = "階段 \(stage)・idevice 錯誤碼 \(code)/\(subCode)"
+            + (message.isEmpty ? "" : "・\(message)")
+    }
+
     static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.locationSet)
         queue.sync {
@@ -136,6 +150,7 @@ enum LocationEngine {
     /// 建立（或沿用）隧道＋定位模擬連線，不設定座標。
     private static func ensureSessionLocked(pairingPath: String, deviceIP: String) -> Int32 {
         if locationSimulation != nil { return ok }
+        lastDiagnostic = nil
 
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -145,6 +160,7 @@ enum LocationEngine {
 
         var pairingHandle: OpaquePointer?
         if let pairingError = pairingPath.withCString({ rp_pairing_file_read($0, &pairingHandle) }) {
+            recordDiagnostic(stage: "rp_pairing_file_read", error: pairingError)
             idevice_error_free(pairingError)
             return pairingRead
         }
@@ -166,18 +182,21 @@ enum LocationEngine {
             }
         }
         if let providerError {
+            recordDiagnostic(stage: "tunnel_create_rppairing", error: providerError)
             idevice_error_free(providerError)
             cleanup()
             return tunnelCreate
         }
 
         if let remoteServerError = remote_server_connect_rsd(adapter, handshake, &remoteServer) {
+            recordDiagnostic(stage: "remote_server_connect_rsd", error: remoteServerError)
             idevice_error_free(remoteServerError)
             cleanup()
             return remoteServerCode
         }
 
         if let simError = location_simulation_new(remoteServer, &locationSimulation) {
+            recordDiagnostic(stage: "location_simulation_new", error: simError)
             idevice_error_free(simError)
             cleanup()
             return simulationCreate

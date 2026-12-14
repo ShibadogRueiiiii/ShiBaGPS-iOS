@@ -1,4 +1,5 @@
 import CoreLocation
+import Network
 import HealthKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -23,6 +24,7 @@ struct SettingsTabView: View {
     @State private var updateInfo: (version: String, fileID: String)?
     @State private var showUpdateAlert = false
     @State private var updateError = false
+    @State private var showCellularHandshakeWarning = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var appVersion: String {
@@ -238,7 +240,13 @@ struct SettingsTabView: View {
             }
 
             Button {
-                session.testHandshake(pairing: pairing)
+                NetworkInterfaceCheck.current { usesCellular, usesWiFi in
+                    if usesCellular && !usesWiFi {
+                        showCellularHandshakeWarning = true
+                    } else {
+                        session.testHandshake(pairing: pairing)
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
                     if session.handshakeState == .testing {
@@ -260,6 +268,12 @@ struct SettingsTabView: View {
             .disabled(session.handshakeState == .testing)
 
             handshakeResultView
+                .alert("目前使用行動網路", isPresented: $showCellularHandshakeWarning) {
+                    Button("仍要嘗試") { session.testHandshake(pairing: pairing) }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("偵測到行動數據開啟且未連 Wi-Fi，這種情況下握手常失敗（Connection Reset）。建議照下方 SOP：先連 Wi-Fi，或暫時關閉行動數據再握手，成功後立刻開回。")
+                }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("行動網路免 Wi-Fi 巡航 SOP（通道驗收秘訣）")
@@ -309,20 +323,35 @@ struct SettingsTabView: View {
 
     // MARK: - 簽名到期倒數
 
-    /// 免費簽名約 7 天到期。以 App bundle 修改時間推估安裝時間；
-    /// 覆蓋重新簽名安裝後 bundle 時間改變，倒數自動重置。
+    /// 免費簽名約 7 天到期。以「此版本第一次開啟時間」推估安裝時間：
+    /// 版本號變更（覆蓋安裝新版）時重置記錄；bundle 修改時間只在合理範圍
+    /// （2024 年後且不晚於現在）才採用，側載後 bundle 時間常是 1970 年附近不可信。
     private var signingExpiry: (expiry: Date, remaining: TimeInterval) {
-        let bundlePath = Bundle.main.bundlePath
-        let modified = (try? FileManager.default.attributesOfItem(atPath: bundlePath)[.modificationDate] as? Date) ?? nil
-        let stampKey = "shiba.signing.bundleStamp"
-        let installKey = "shiba.signing.installDate"
         let defaults = UserDefaults.standard
-        let stamp = modified?.timeIntervalSince1970 ?? 0
-        var install = Date(timeIntervalSince1970: defaults.double(forKey: installKey))
-        if defaults.double(forKey: stampKey) != stamp || defaults.double(forKey: installKey) == 0 {
-            install = modified ?? Date()
-            defaults.set(stamp, forKey: stampKey)
-            defaults.set(install.timeIntervalSince1970, forKey: installKey)
+        let versionKey = "shiba.signing.recordedVersion"
+        let dateKey = "shiba.signing.recordedDate"
+        let now = Date()
+        let recorded = defaults.double(forKey: dateKey)
+        let recordedDate = recorded > 0 ? Date(timeIntervalSince1970: recorded) : nil
+        let recordedValid = recordedDate.map {
+            $0 > Date(timeIntervalSince1970: 1_704_067_200) && $0 <= now.addingTimeInterval(3600)
+        } ?? false
+        let install: Date
+        if defaults.string(forKey: versionKey) == appVersion, recordedValid, let recordedDate {
+            install = recordedDate
+        } else {
+            let bundlePath = Bundle.main.bundlePath
+            let modified = (try? FileManager.default.attributesOfItem(atPath: bundlePath)[.modificationDate] as? Date) ?? nil
+            if let modified,
+               modified > Date(timeIntervalSince1970: 1_704_067_200),
+               modified <= now.addingTimeInterval(3600),
+               modified > now.addingTimeInterval(-7 * 24 * 3600) {
+                install = modified
+            } else {
+                install = now
+            }
+            defaults.set(appVersion, forKey: versionKey)
+            defaults.set(install.timeIntervalSince1970, forKey: dateKey)
         }
         let expiry = install.addingTimeInterval(7 * 24 * 3600)
         return (expiry, expiry.timeIntervalSinceNow)
@@ -337,7 +366,7 @@ struct SettingsTabView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("免費簽名到期倒數").font(.headline).foregroundStyle(ShibaTheme.navy)
             HStack(spacing: 10) {
-                Image(systemName: "clock.badge.exclamationmark.fill")
+                Image(systemName: info.remaining < 86400 ? "clock.badge.exclamationmark.fill" : "clock.fill")
                     .foregroundStyle(info.remaining < 86400 ? ShibaTheme.red : ShibaTheme.blue)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
@@ -637,6 +666,30 @@ struct SettingsTabView: View {
     private func openURL(_ string: String) {
         if let url = URL(string: string) {
             UIApplication.shared.open(url)
+        }
+    }
+}
+
+
+/// 一次性偵測目前網路介面（握手前判斷是否行動網路且無 Wi-Fi）。
+enum NetworkInterfaceCheck {
+    static func current(completion: @escaping (_ usesCellular: Bool, _ usesWiFi: Bool) -> Void) {
+        let monitor = NWPathMonitor()
+        var finished = false
+        monitor.pathUpdateHandler = { path in
+            guard !finished else { return }
+            finished = true
+            monitor.cancel()
+            let cellular = path.usesInterfaceType(.cellular)
+            let wifi = path.usesInterfaceType(.wifi)
+            DispatchQueue.main.async { completion(cellular, wifi) }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .userInitiated))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            guard !finished else { return }
+            finished = true
+            monitor.cancel()
+            DispatchQueue.main.async { completion(false, false) }
         }
     }
 }

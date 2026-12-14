@@ -159,10 +159,24 @@ final class SpoofSession: ObservableObject {
                 case .failure(let error):
                     self.handshakeState = .failure(
                         title: Self.handshakeFailureTitle(error),
-                        advice: error.localizedDescription)
+                        advice: Self.handshakeFailureAdvice(error))
                 }
             }
         }
+    }
+
+    /// 失敗建議：原始診斷（階段＋錯誤碼）＋依序檢查清單。
+    private static func handshakeFailureAdvice(_ error: LocationEngineError) -> String {
+        var lines: [String] = []
+        if let diagnostic = LocationEngine.lastDiagnostic {
+            lines.append("診斷：\(diagnostic)")
+        }
+        lines.append("請依序檢查：")
+        lines.append("① 先連 Wi-Fi，或下拉控制中心暫時關閉「行動數據」再按握手（行動網路下直接握手常被擋，照 SOP 成功後再開回）。")
+        lines.append("② 確認 LocalDevVPN 已連線（Connect），Tunnel IP 有顯示。")
+        lines.append("③ 重新在本機配對：先「移除配對檔」，再「在本機配對」重新產生憑證。")
+        lines.append("④ 確認 iPhone「設定 → 隱私權與安全性 → 開發者模式」已開啟。")
+        return lines.joined(separator: "\n")
     }
 
     private static func handshakeFailureTitle(_ error: LocationEngineError) -> String {
