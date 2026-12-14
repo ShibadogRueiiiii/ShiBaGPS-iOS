@@ -1,10 +1,10 @@
 import SwiftUI
 
 enum LocusTheme {
-    static let accent = Color(red: 0.35, green: 0.78, blue: 0.72)
+    static let accent = Color(red: 0x2B / 255, green: 0x7F / 255, blue: 0xFF / 255)
     static let accentSecondary = Color(red: 0.95, green: 0.55, blue: 0.28)
     static let danger = Color(red: 0.92, green: 0.32, blue: 0.36)
-    static let panelStroke = Color.white.opacity(0.12)
+    static let panelStroke = Color(red: 0x16 / 255, green: 0x32 / 255, blue: 0x4F / 255).opacity(0.12)
     static let statusGood = Color(red: 0.30, green: 0.86, blue: 0.55)
     static let statusWarn = Color(red: 0.98, green: 0.78, blue: 0.28)
     static let statusBad = Color(red: 0.92, green: 0.32, blue: 0.36)

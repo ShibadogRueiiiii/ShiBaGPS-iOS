@@ -59,7 +59,7 @@ struct SetupFlowView: View {
             }
             .padding(.bottom, 8)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: step)
         .onAppear {
             withAnimation(.easeOut(duration: 0.7)) { appear = true }
@@ -96,11 +96,11 @@ struct SetupFlowView: View {
             )
             .ignoresSafeArea()
         }
-        .alert("Locus", isPresented: Binding(
+        .alert("ShiBaGPS", isPresented: Binding(
             get: { session.lastError != nil },
             set: { if !$0 { session.lastError = nil } }
         )) {
-            Button("OK", role: .cancel) { session.lastError = nil }
+            Button("好", role: .cancel) { session.lastError = nil }
         } message: {
             Text(session.lastError ?? "")
         }
@@ -110,7 +110,7 @@ struct SetupFlowView: View {
 
     private var background: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(red: 0xE8 / 255, green: 0xF1 / 255, blue: 0xFC / 255).ignoresSafeArea()
 
             // Soft map-adjacent atmosphere (no flat fill).
             RadialGradient(
@@ -148,7 +148,7 @@ struct SetupFlowView: View {
                         path.addLine(to: CGPoint(x: geo.size.width, y: y))
                     }
                 }
-                .stroke(Color.white.opacity(0.04), lineWidth: 1)
+                .stroke(Color(red: 0x16 / 255, green: 0x32 / 255, blue: 0x4F / 255).opacity(0.06), lineWidth: 1)
             }
             .ignoresSafeArea()
         }
@@ -158,13 +158,13 @@ struct SetupFlowView: View {
         HStack(spacing: 8) {
             ForEach(Step.allCases, id: \.rawValue) { s in
                 Capsule()
-                    .fill(s.rawValue <= step.rawValue ? LocusTheme.accent : Color.white.opacity(0.12))
+                    .fill(s.rawValue <= step.rawValue ? LocusTheme.accent : Color(red: 0x16 / 255, green: 0x32 / 255, blue: 0x4F / 255).opacity(0.15))
                     .frame(height: 3)
                     .frame(maxWidth: .infinity)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+        .accessibilityLabel("第 \(step.rawValue + 1) 步，共 \(Step.allCases.count) 步")
     }
 
     // MARK: - Welcome
@@ -182,11 +182,11 @@ struct SetupFlowView: View {
                     .scaleEffect(appear ? 1 : 0.85)
 
                 VStack(spacing: 10) {
-                    Text("Locus")
+                    Text("ShiBaGPS")
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .tracking(-0.5)
 
-                    Text("Teleport your location.\nNo computer required.")
+                    Text("虛擬定位、路線自動移動。\n單靠 iPhone 就能飛。")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -200,11 +200,11 @@ struct SetupFlowView: View {
             Spacer()
 
             VStack(spacing: 14) {
-                Text("A short setup — about two minutes.")
+                Text("簡單設定，約兩分鐘完成。")
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
 
-                primaryButton("Get started") {
+                primaryButton("開始設定") {
                     SetupGate.markInProgress()
                     withAnimation { step = .pairing }
                 }
@@ -220,11 +220,11 @@ struct SetupFlowView: View {
     private var pairingPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Connect this iPhone")
+                Text("連接這台 iPhone")
                     .font(.title.weight(.bold))
                 Text(supportsOnDevicePairing
-                     ? "Locus needs a one-time pairing so it can set your location. You’ll confirm a short code in Settings."
-                     : "Import a pairing file from your computer — Locus uses it to set your location securely on this device.")
+                     ? "ShiBaGPS 需要一次配對才能設定您的位置，您會在系統設定確認一組短代碼。"
+                     : "匯入電腦產生的配對檔，ShiBaGPS 會在本機安全地用它設定您的位置。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -243,7 +243,7 @@ struct SetupFlowView: View {
                     .padding(.horizontal, 24)
                 Spacer()
                 VStack(spacing: 12) {
-                    primaryButton("Import pairing file") {
+                    primaryButton("匯入配對檔") {
                         showImporter = true
                     }
                     Button {
@@ -254,7 +254,7 @@ struct SetupFlowView: View {
                             session.lastError = error.localizedDescription
                         }
                     } label: {
-                        Text("Paste from clipboard")
+                        Text("從剪貼簿貼上")
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
@@ -272,9 +272,9 @@ struct SetupFlowView: View {
 
     private var importPairingCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            stepRow(1, "On a Mac, run idevice_pair and create an RPPairing file.")
-            stepRow(2, "AirDrop / Share into Locus, or copy the plist text.")
-            stepRow(3, "Tap Import, or Paste from clipboard if the picker doesn’t work (LiveContainer).")
+            stepRow(1, "在電腦上執行 idevice_pair，產生 RPPairing 配對檔。")
+            stepRow(2, "用 AirDrop／分享傳入 ShiBaGPS，或複製 plist 文字。")
+            stepRow(3, "點「匯入配對檔」，若檔案選擇器無法使用，改用「從剪貼簿貼上」。")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,7 +285,7 @@ struct SetupFlowView: View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(n)")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(.black)
+                .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(LocusTheme.accent, in: Circle())
             Text(text)
@@ -307,12 +307,12 @@ struct SetupFlowView: View {
                     .foregroundStyle(LocusTheme.accent)
 
                 VStack(spacing: 10) {
-                    Text(localDevVPNInstalled ? "Connect LocalDevVPN" : "One more app")
+                    Text(localDevVPNInstalled ? "連接 LocalDevVPN" : "還需要一個 App")
                         .font(.title.weight(.bold))
 
                     Text(localDevVPNInstalled
-                         ? "LocalDevVPN is installed. Open it to turn on the private tunnel Locus needs, then come back here."
-                         : "LocalDevVPN creates a private tunnel Locus uses to talk to your phone’s location system. Install it, turn it on, then you’re ready to teleport.")
+                         ? "LocalDevVPN 已安裝。開啟它啟用 ShiBaGPS 需要的本機隧道，再回到這裡。"
+                         : "LocalDevVPN 會建立本機隧道，讓 ShiBaGPS 能與手機的定位系統溝通。安裝並開啟後，即可開始瞬移。")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -321,13 +321,13 @@ struct SetupFlowView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     if localDevVPNInstalled {
-                        tipRow(systemImage: "checkmark.circle.fill", title: "Installed", detail: "LocalDevVPN is on this iPhone.")
-                        tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Tap below to open it and start the tunnel. You’ll bounce back to Locus.")
+                        tipRow(systemImage: "checkmark.circle.fill", title: "已安裝", detail: "LocalDevVPN 已在這台 iPhone 上。")
+                        tipRow(systemImage: "power.circle.fill", title: "連線", detail: "點下方開啟並啟動隧道，之後會自動回到 ShiBaGPS。")
                     } else {
-                        tipRow(systemImage: "arrow.down.app.fill", title: "Install", detail: "Get LocalDevVPN from the App Store.")
-                        tipRow(systemImage: "power.circle.fill", title: "Connect", detail: "Open it and turn the VPN on. Leave the default IP alone.")
+                        tipRow(systemImage: "arrow.down.app.fill", title: "安裝", detail: "從 App Store 取得 LocalDevVPN。")
+                        tipRow(systemImage: "power.circle.fill", title: "連線", detail: "開啟它並啟用 VPN，預設 IP 不要更改。")
                     }
-                    tipRow(systemImage: "wifi", title: "First teleport on Wi‑Fi", detail: "Start your first teleport while on Wi‑Fi. After that, it can keep working on cellular.")
+                    tipRow(systemImage: "wifi", title: "第一次瞬移請用 Wi‑Fi", detail: "第一次瞬移請在 Wi‑Fi 下進行，之後切換行動網路也能持續運作。")
                 }
                 .padding(18)
                 .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -346,7 +346,7 @@ struct SetupFlowView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
-                        Text(localDevVPNInstalled ? "Open LocalDevVPN" : "Get LocalDevVPN")
+                        Text(localDevVPNInstalled ? "開啟 LocalDevVPN" : "取得 LocalDevVPN")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -357,7 +357,7 @@ struct SetupFlowView: View {
                 }
                 .buttonStyle(.plain)
 
-                primaryButton("I’ve connected it — continue") {
+                primaryButton("已連線，繼續") {
                     onFinished()
                 }
             }
@@ -389,7 +389,7 @@ struct SetupFlowView: View {
         Button(action: action) {
             Text(title)
                 .font(.headline)
-                .foregroundStyle(.black)
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .background(Capsule().fill(LocusTheme.accent))

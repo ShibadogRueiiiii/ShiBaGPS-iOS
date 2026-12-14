@@ -42,6 +42,10 @@
 	<string>ShiBaGPS 使用您的位置在地圖上定位與規劃路線。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>ShiBaGPS 在背景維持輕量連線，確保路線運行時虛擬定位不中斷。</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>ShiBaGPS 讀取今日步數，顯示在步數分頁並判斷是否達到目標與單日上限。</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>ShiBaGPS 將步數寫入 Apple 健康，供 Pikmin Bloom 等遊戲讀取。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ShiBaGPS 使用區域網路連線至本機開發者通道（LocalDevVPN）執行虛擬定位，資料僅在設備本機處理。</string>
 	<key>NSBonjourServices</key>

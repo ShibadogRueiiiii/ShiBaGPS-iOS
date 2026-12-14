@@ -20,7 +20,7 @@ final class PairingStore: ObservableObject {
                 types.append(t)
             }
         }
-        if let custom = UTType("com.chrismack.locus.rppairing") {
+        if let custom = UTType("com.shiba.shibagps.rppairing") {
             types.append(custom)
         }
         return types
@@ -119,9 +119,9 @@ enum PairingImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyClipboard:
-            return "Clipboard is empty. Copy your RPPairing plist text (or the file), then try Paste again."
+            return "剪貼簿是空的。請先複製 RPPairing 配對檔內容（或檔案），再貼上一次。"
         case .invalidContents:
-            return "That doesn’t look like an RPPairing plist. Copy the full pairing file contents and try again."
+            return "這看起來不像 RPPairing 配對檔。請複製完整的配對檔內容再試一次。"
         }
     }
 }

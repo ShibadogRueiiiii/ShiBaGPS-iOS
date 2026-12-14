@@ -1,0 +1,175 @@
+import Foundation
+import SwiftUI
+
+enum ShibaDisclaimer {
+    static let version = 1
+    static let agreedVersionKey = "shiba.disclaimerAgreedVersion"
+
+    struct Section: Identifiable {
+        var id: String { heading }
+        var heading: String
+        var body: String
+        var danger: Bool = false
+    }
+
+    static let intro = "感謝您使用「ShiBaGPS」（以下簡稱「本軟體」）。在使用本軟體所提供之任何功能前，請您務必仔細閱讀並充分理解本免責聲明之全部條款："
+
+    static let sections: [Section] = [
+        Section(
+            heading: "一、學習與研究用途限定",
+            body: "本軟體所提供之「虛擬定位」、「路線自動移動」、「搖桿」、「步數寫入」等功能，僅供個人技術學習、軟體開發測試與學術研究交流使用。嚴禁用於任何商業牟利、非法侵入、散播惡意程式或損害第三方利益之活動。"
+        ),
+        Section(
+            heading: "二、遵守第三方服務條款",
+            body: "使用者在使用本軟體與第三方應用程式（包括但不限於各類手機遊戲、社群通訊、地圖導航應用等）互動時，應自行嚴格遵守該第三方平台之「服務條款（Terms of Service）」及「使用者協議規範」。"
+        ),
+        Section(
+            heading: "三、帳號風險與責任免除",
+            body: "使用模擬定位或自動化工具可能存在違反第三方服務規章而遭到警告、軟鎖、降權或永久封禁（Ban）之風險。任何因使用本軟體所導致之帳號受罰、遊戲資產損失、資料損毀或其他直接／間接損害，均由使用者本人承擔全部後果，本軟體及其開發者概不承擔任何法律、行政或民事損害賠償責任。",
+            danger: true
+        ),
+        Section(
+            heading: "四、真實定位與安全規範",
+            body: "本軟體產生的虛擬 GPS 座標嚴禁應用於任何涉及緊急求援、醫療導航、道路駕駛安全、差勤打卡造假或其他具法律效益之真實生活場景。若因不當使用觸犯相關法規，使用者須自行承擔全部法律責任。"
+        ),
+        Section(
+            heading: "五、條款之同意與接受",
+            body: "當您繼續使用本軟體之任何功能時，即視為您已完整閱讀、完全理解並同意無條件遵守本聲明之全部條款。若您不同意本聲明書之任一部分，請立即停止使用本工具並將其解除安裝。"
+        ),
+    ]
+}
+
+struct DisclaimerView: View {
+    /// true = 首次開啟的同意流程；false = 設定頁重看。
+    var requiresAgreement: Bool
+    var onAgree: (() -> Void)? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var checked = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("🛡 免責聲明書（無責條款）")
+                        .font(.title3.bold())
+                        .foregroundStyle(ShibaTheme.navy)
+                    Text(ShibaDisclaimer.intro)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    ForEach(ShibaDisclaimer.sections) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.heading)
+                                .font(.headline)
+                                .foregroundStyle(section.danger ? ShibaTheme.red : ShibaTheme.navy)
+                            Text(section.body)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .lineSpacing(3)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .shibaCard()
+                    }
+                }
+                .padding(16)
+            }
+
+            if requiresAgreement {
+                VStack(spacing: 12) {
+                    Button {
+                        checked.toggle()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                .font(.title3)
+                                .foregroundStyle(checked ? ShibaTheme.blue : .secondary)
+                            Text("我已詳細閱讀並同意上述免責聲明條款")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(ShibaTheme.navy)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 10) {
+                        Button("關閉") {
+                            exit(0)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 90)
+                        .padding(.vertical, 13)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.card))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        ShibaPrimaryButton(title: "同意並進入", systemImage: "checkmark.circle.fill",
+                                           enabled: checked) {
+                            UserDefaults.standard.set(ShibaDisclaimer.version,
+                                                      forKey: ShibaDisclaimer.agreedVersionKey)
+                            onAgree?()
+                        }
+                    }
+                }
+                .padding(16)
+                .background(ShibaTheme.background)
+            }
+        }
+        .background(ShibaTheme.background.ignoresSafeArea())
+        .navigationTitle("免責聲明")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct GuideView: View {
+    private let items: [(String, String, String)] = [
+        ("figure.walk.circle.fill", "第一次使用：配對＋隧道",
+         "iOS 27 以上可直接在手機上配對：到「設定」按「在本機配對」，依畫面指示到系統設定輸入六位數代碼。iOS 18–26 請先用電腦產生 RPPairing 配對檔，再到設定匯入。配對完成後，安裝並開啟免費的 LocalDevVPN 連上隧道，虛擬定位才能運作。"),
+        ("paperplane.fill", "首頁瞬移",
+         "在「瞬移」分頁輸入座標（緯度, 經度）按「🚀 一鍵起飛」；留空則飛到地圖中央紅色十字的位置。拖動地圖即可瞄準。右側按鈕可回到目前位置、切換地圖圖層、開搖桿、停止並還原真實定位。"),
+        ("gauge.with.needle", "移動速度",
+         "點首頁上方速度膠囊可選 5／10／18／30 km/h 或自訂 0.5–60 km/h，設定會自動保存，並套用到路線執行與搖桿。"),
+        ("road.lanes", "首頁畫路線",
+         "切到「路線」分頁，點地圖加入編號點位，或按「加入點位」用十字座標加入。「點位清單」可拖拉排序與刪除；「保存路線」存入路徑庫（預設名稱如「台灣 19點」）；「執行」直接選擇模式開始跑。"),
+        ("play.circle.fill", "四種執行模式",
+         "巡航：依點位順序移動，可設圈數（0＝無限）與回到起點／折返。繞圈種花：每點為中心繞圓（半徑預設 28 公尺、起訖停留可調）。採果：西邊 10 公尺停 1 秒、東移停 3 秒、瞬移下一點。掛盆：逐點瞬移停留（秒數可調，預設 300 秒），執行前請確認逐步寫入步數與遊戲內腳印已開啟。"),
+        ("gamecontroller.fill", "搖桿",
+         "先瞬移到目標附近，點右側搖桿按鈕叫出搖桿，拖動即可朝該方向移動，速度依上方膠囊設定。"),
+        ("pawprint.fill", "路徑庫：腳印與路線",
+         "上方子分頁切換腳印／路線。路線可匯入 GPX（名稱以檔名為準）或貼上座標建立；卡片可執行、釘選、加標籤、分享 GPX、編輯座標、刪除。標籤分類可新增、長按改名／刪除，一條路線可多標籤；排序支援時間、名稱、置頂、近期使用；多選可批次刪除與加入標籤。腳印卡片按「瞬移」直接飛過去。"),
+        ("figure.walk", "步數寫入",
+         "先授權 Apple 健康。步頻 1–4 步/秒（散步 1.2／健走 1.8／快走 2.5／慢跑 3.3），每 20 秒平滑切片寫入並 ±10% 擾動。可設目標步數與單日安全上限（預設 30000），或用快速增加一次寫入。開啟「根據運行路線逐步寫入」後，路線執行時自動寫步數。"),
+        ("gearshape.fill", "設定：備份與還原",
+         "設定頁可檢核配對、LocalDevVPN 與各項權限狀態，開啟柴狗路線生成器與 LINE 社群。備份會匯出全部路線、標籤、腳印與設定為 JSON；還原可選擇合併（略過重複）或覆蓋。"),
+        ("bubble.left.and.bubble.right.fill", "討論區",
+         "討論區即將開放，之後可在此看公告、回報問題與分享路線。"),
+        ("exclamationmark.triangle.fill", "注意事項",
+         "虛擬定位可能違反遊戲服務條款，帳號風險請自行評估。路線運行時請保持 LocalDevVPN 連線；若定位中斷，先確認隧道仍連著，再重新瞬移一次。"),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                ForEach(items, id: \.1) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(item.1, systemImage: item.0)
+                            .font(.headline)
+                            .foregroundStyle(ShibaTheme.navy)
+                        Text(item.2)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .shibaCard()
+                }
+            }
+            .padding(16)
+        }
+        .background(ShibaTheme.background.ignoresSafeArea())
+        .navigationTitle("使用指南")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

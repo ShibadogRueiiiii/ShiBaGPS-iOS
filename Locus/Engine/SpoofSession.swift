@@ -11,10 +11,10 @@ enum TravelMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .walk: return "Walk"
-        case .run: return "Run"
-        case .cycle: return "Cycle"
-        case .drive: return "Drive"
+        case .walk: return "步行"
+        case .run: return "跑步"
+        case .cycle: return "騎車"
+        case .drive: return "開車"
         }
     }
 
@@ -54,11 +54,11 @@ enum SpoofStatus: Equatable {
 
     var label: String {
         switch self {
-        case .idle: return "Not Spoofing"
-        case .connecting: return "Starting…"
-        case .active: return "Spoofing"
-        case .reconnecting: return "Reconnecting…"
-        case .dropped: return "Interrupted"
+        case .idle: return "未啟動"
+        case .connecting: return "連線中…"
+        case .active: return "虛擬定位中"
+        case .reconnecting: return "重新連線中…"
+        case .dropped: return "已中斷"
         }
     }
 
@@ -78,6 +78,8 @@ final class SpoofSession: ObservableObject {
     @Published var lastError: String?
     @Published var isBusy = false
     @Published var joystickActive = false
+    /// 使用者自訂速度（km/h），搖桿與路線共用，持久保存由介面層負責。
+    @Published var speedKmh: Double = 18
 
     @Published var favorites: [SavedPlace] = []
     @Published var recents: [SavedPlace] = []
@@ -106,7 +108,7 @@ final class SpoofSession: ObservableObject {
 
     func teleport(to coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
         guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
+            lastError = "尚未配對：請先到「設定」完成本機配對或匯入配對檔。"
             return
         }
         pin = coordinate
@@ -149,12 +151,12 @@ final class SpoofSession: ObservableObject {
 
     func startJoystick(pairing: PairingStore) {
         guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
+            lastError = "尚未配對：請先到「設定」完成本機配對或匯入配對檔。"
             return
         }
         let start = simulated ?? pin ?? locationKeeper.lastKnownCoordinate
         guard let start else {
-            lastError = "Drop a pin or teleport somewhere before using the joystick."
+            lastError = "請先瞬移到一個位置，再使用搖桿。"
             return
         }
         if simulated == nil {
@@ -287,6 +289,15 @@ final class SpoofSession: ObservableObject {
         return false
     }
 
+    /// 路線引擎專用：套用座標但不寫入最近紀錄。
+    func applyCoordinate(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
+        guard pairing.hasPairingFile else {
+            lastError = "尚未配對：請先到「設定」完成本機配對或匯入配對檔。"
+            return
+        }
+        apply(coordinate, pairing: pairing, markRecent: false)
+    }
+
     private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
         if status == .idle || status.isDropped {
             status = .connecting
@@ -329,7 +340,7 @@ final class SpoofSession: ObservableObject {
         guard magnitude > 0.08 else { return }
         let nx = joystickVector.dx / magnitude
         let ny = -joystickVector.dy / magnitude
-        let speed = travelMode.baseSpeed * min(1.0, magnitude) * Double.random(in: 0.9...1.1)
+        let speed = (speedKmh / 3.6) * min(1.0, magnitude) * Double.random(in: 0.9...1.1)
         let dt = 0.25
         let meters = speed * dt
         let next = offset(coordinate: current, eastMeters: nx * meters, northMeters: ny * meters)
@@ -415,7 +426,7 @@ final class SpoofSession: ObservableObject {
     private func postDropNotification(_ message: String) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let content = UNMutableNotificationContent()
-        content.title = "Locus spoof dropped"
+        content.title = "ShiBaGPS 虛擬定位中斷"
         content.body = message
         content.sound = .default
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
