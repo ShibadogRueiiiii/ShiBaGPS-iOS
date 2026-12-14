@@ -1,3 +1,4 @@
+import ActivityKit
 import CoreLocation
 import Foundation
 
@@ -57,8 +58,10 @@ final class RouteRunner: ObservableObject {
     @Published private(set) var currentLap = 1
     @Published private(set) var totalLaps = 1   // 0 = 無限
     @Published private(set) var statusText = ""
+    @Published private(set) var estimatedFinish: Date?
 
     private var task: Task<Void, Never>?
+    private var activity: Activity<RouteActivityAttributes>?
     private weak var session: SpoofSession?
     private var pairing: PairingStore?
     private var speedMps: Double = 5
@@ -85,6 +88,8 @@ final class RouteRunner: ObservableObject {
         isPaused = false
         statusText = "執行中"
         session.speedKmh = params.speedKmh
+        estimatedFinish = estimateFinish(points: points, params: params)
+        startLiveActivity()
 
         task = Task { [weak self] in
             guard let self else { return }
@@ -96,9 +101,13 @@ final class RouteRunner: ObservableObject {
             }
             if !Task.isCancelled {
                 self.statusText = "已完成，停留在最後座標"
+                self.updateLiveActivity()
             }
             self.isRunning = false
             self.isPaused = false
+            if !Task.isCancelled {
+                await self.endLiveActivity()
+            }
         }
     }
 
@@ -106,21 +115,93 @@ final class RouteRunner: ObservableObject {
         guard isRunning else { return }
         isPaused = true
         statusText = "已暫停"
+        updateLiveActivity()
     }
 
     func resume() {
         guard isRunning else { return }
         isPaused = false
         statusText = "執行中"
+        updateLiveActivity()
     }
 
     /// 停止執行，定位停留在目前座標（不還原真實位置）。
     func stop() {
+        let wasRunning = isRunning
         task?.cancel()
         task = nil
-        if isRunning { statusText = "已停止，停留在目前座標" }
+        if wasRunning { statusText = "已停止，停留在目前座標" }
         isRunning = false
         isPaused = false
+        if wasRunning {
+            Task { await endLiveActivity() }
+        }
+    }
+
+    // MARK: - Live Activity（動態島／鎖屏）
+
+    private func activityState() -> RouteActivityAttributes.ContentState {
+        RouteActivityAttributes.ContentState(
+            modeTitle: mode.title,
+            currentPoint: currentPoint,
+            totalPoints: totalPoints,
+            currentLap: currentLap,
+            totalLaps: totalLaps,
+            isPaused: isPaused,
+            statusText: statusText,
+            estimatedFinish: estimatedFinish)
+    }
+
+    private func startLiveActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let attributes = RouteActivityAttributes(routeName: routeName)
+        activity = try? Activity.request(
+            attributes: attributes,
+            content: ActivityContent(state: activityState(), staleDate: nil),
+            pushType: nil)
+    }
+
+    private func updateLiveActivity() {
+        guard let activity else { return }
+        let content = ActivityContent(state: activityState(), staleDate: nil)
+        Task { await activity.update(content) }
+    }
+
+    private func endLiveActivity() async {
+        guard let activity else { return }
+        self.activity = nil
+        let content = ActivityContent(state: activityState(), staleDate: nil)
+        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(60)))
+    }
+
+    /// 預計完成時間：依模式估算移動距離/速度＋停留時間（無限圈數回傳 nil）。
+    private func estimateFinish(points: [CLLocationCoordinate2D], params: ShibaRunParams) -> Date? {
+        let speed = max(0.14, params.speedKmh / 3.6)
+        var seconds: Double = 0
+        switch params.mode {
+        case .cruise:
+            guard params.laps > 0 else { return nil }
+            var lapDistance: Double = 0
+            for i in 1..<points.count {
+                lapDistance += distanceMeters(points[i - 1], points[i])
+            }
+            var total = lapDistance * Double(params.laps)
+            if params.laps > 1, params.loopStyle == .returnToStart,
+               let first = points.first, let last = points.last {
+                total += distanceMeters(last, first) * Double(params.laps - 1)
+            }
+            seconds = total / speed
+        case .flower:
+            let circle = 2 * Double.pi * params.flowerRadius
+            seconds = Double(points.count)
+                * (circle / speed + params.flowerStartWait + params.flowerEndWait)
+        case .fruit:
+            seconds = Double(points.count) * (20 / speed + 1 + 3)
+        case .pot:
+            guard !points.isEmpty else { return nil }
+            seconds = params.potFirstWait + params.potWait * Double(points.count - 1)
+        }
+        return Date().addingTimeInterval(seconds)
     }
 
     // MARK: - 各模式
@@ -130,10 +211,12 @@ final class RouteRunner: ObservableObject {
         var forward = true
         while !Task.isCancelled {
             currentLap = lap
+            updateLiveActivity()
             let sequence = forward ? points : Array(points.reversed())
             for (index, point) in sequence.enumerated() {
                 if Task.isCancelled { return }
                 currentPoint = forward ? index + 1 : points.count - index
+                updateLiveActivity()
                 if index == 0 {
                     teleport(point)
                 } else {
@@ -156,6 +239,7 @@ final class RouteRunner: ObservableObject {
         for (index, center) in centers.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
+            updateLiveActivity()
             // 12 點鐘方向為起點，逆時針繞完整一圈回到起點。
             let steps = 36
             var circle: [CLLocationCoordinate2D] = []
@@ -179,6 +263,7 @@ final class RouteRunner: ObservableObject {
         for (index, point) in points.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
+            updateLiveActivity()
             let west = offsetCoordinate(point, eastMeters: -10, northMeters: 0)
             let east = offsetCoordinate(point, eastMeters: 10, northMeters: 0)
             teleport(west)
@@ -192,6 +277,7 @@ final class RouteRunner: ObservableObject {
         for (index, point) in points.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
+            updateLiveActivity()
             teleport(point)
             await wait(seconds: index == 0 ? params.potFirstWait : params.potWait)
         }

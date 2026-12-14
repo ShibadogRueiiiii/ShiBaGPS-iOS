@@ -27,6 +27,7 @@ struct LibraryView: View {
     @State private var editRoute: ShibaRoute?
     @State private var editFootprint: ShibaFootprint?
     @State private var tagRoute: ShibaRoute?
+    @State private var shareRoute: ShibaRoute?
     @State private var showBatchTag = false
     @State private var alertText: String?
 
@@ -87,6 +88,9 @@ struct LibraryView: View {
         }
         .sheet(item: $tagRoute) { route in
             TagAssignSheet(route: route)
+        }
+        .sheet(item: $shareRoute) { route in
+            ShareRouteSheet(route: route)
         }
         .sheet(isPresented: $showBatchTag) {
             BatchTagSheet(routeIDs: selectedIDs) {
@@ -386,14 +390,7 @@ struct LibraryView: View {
                         library.updateRoute(updated)
                     }
                     cardIcon("tag") { tagRoute = route }
-                    ShareLink(item: gpxFileURL(for: route)) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(ShibaTheme.navy)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(ShibaTheme.background))
-                            .contentShape(Circle())
-                    }
+                    cardIcon("square.and.arrow.up") { shareRoute = route }
                     cardIcon("pencil") { editRoute = route }
                     cardIcon("trash", tint: ShibaTheme.red) {
                         library.deleteRoutes(ids: [route.id])

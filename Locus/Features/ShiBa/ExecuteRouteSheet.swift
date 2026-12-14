@@ -24,6 +24,8 @@ struct ExecuteRouteSheet: View {
 
     private var mode: ShibaRunMode { ShibaRunMode(rawValue: modeRaw) ?? .cruise }
 
+    @State private var tzWarning: TzLookup.Info?
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -78,7 +80,7 @@ struct ExecuteRouteSheet: View {
                         title: mode == .pot ? "確認完成開始掛盆" : "開始執行",
                         systemImage: "play.fill"
                     ) {
-                        start()
+                        confirmTimezoneThenStart()
                     }
                 }
                 .padding(16)
@@ -93,6 +95,20 @@ struct ExecuteRouteSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .alert("時區提醒", isPresented: Binding(
+            get: { tzWarning != nil },
+            set: { if !$0 { tzWarning = nil } }
+        )) {
+            Button("確定執行") {
+                tzWarning = nil
+                start()
+            }
+            Button("取消", role: .cancel) { tzWarning = nil }
+        } message: {
+            if let info = tzWarning {
+                Text("當前路線為\(info.label)，當地時間 \(info.localTimeText)，與台灣時區不同。確定要執行嗎？")
+            }
+        }
     }
 
     @ViewBuilder
@@ -153,6 +169,18 @@ struct ExecuteRouteSheet: View {
         .onChange(of: value.wrappedValue) { _, newValue in
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, newValue))
         }
+    }
+
+    /// 執行前時區提示：路線地區非台灣時區先彈窗確認，台灣不彈。
+    private func confirmTimezoneThenStart() {
+        if let first = points.first {
+            let info = TzLookup.lookup(first)
+            if !info.isTaiwan {
+                tzWarning = info
+                return
+            }
+        }
+        start()
     }
 
     private func start() {
