@@ -124,6 +124,8 @@ struct DisclaimerView: View {
 
 struct GuideView: View {
     private let items: [(String, String, String)] = [
+        ("arrow.down.app.fill", "安裝與更新",
+         "第一次安裝需要電腦：用 Sideloadly（Windows／Mac）以你的 Apple ID 簽名安裝 IPA，裝好後到 iPhone「設定 → 一般 → VPN 與裝置管理」點你的 Apple ID 按「信任」，才能打開 ShiBaGPS。免費簽名 7 天到期、同時最多 3 個側載 App（ShiBaGPS＋LocalDevVPN 就佔 2 個）。推薦裝 SideStore：第一次用電腦安裝 SideStore，之後續簽與新版 IPA 都能在手機上完成（與 LocalDevVPN 共用同一個本機隧道）。新版發佈在 Google 雲端資料夾 ShiBaGPS-iOS，到「設定」按「🔄 檢查更新」即可比對並下載最新版，覆蓋安裝資料保留。"),
         ("figure.walk.circle.fill", "第一次使用：配對＋隧道",
          "iOS 27 以上可直接在手機上配對：到「設定」按「在本機配對」，依畫面指示到系統設定輸入六位數代碼。iOS 18–26 請先用電腦產生 RPPairing 配對檔，再到設定匯入。配對完成後，安裝並開啟免費的 LocalDevVPN 連上隧道，虛擬定位才能運作。"),
         ("antenna.radiowaves.left.and.right", "通道握手測試（行動網路巡航）",

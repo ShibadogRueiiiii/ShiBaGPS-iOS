@@ -19,6 +19,10 @@ struct SettingsTabView: View {
     @State private var pendingRestoreData: Data?
     @State private var showRestoreChoice = false
     @State private var alertText: String?
+    @State private var checkingUpdate = false
+    @State private var updateInfo: (version: String, fileID: String)?
+    @State private var showUpdateAlert = false
+    @State private var updateError = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var appVersion: String {
@@ -91,6 +95,73 @@ struct SettingsTabView: View {
                 Button("好", role: .cancel) { alertText = nil }
             } message: {
                 Text(alertText ?? "")
+            }
+            .alert("發現新版本", isPresented: $showUpdateAlert) {
+                Button("下載新版 IPA") {
+                    if let info = updateInfo,
+                       let url = URL(string: "https://drive.google.com/uc?export=download&id=\(info.fileID)") {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("開啟雲端資料夾") {
+                    openURL(Self.driveFolderURL)
+                }
+                Button("稍後再說", role: .cancel) {}
+            } message: {
+                Text("ShiBaGPS iOS \(updateInfo?.version ?? "") 已發佈（目前版本 \(appVersion)）。下載 IPA 後，用 SideStore 在手機上覆蓋安裝，或用電腦 Sideloadly 重新簽名安裝，資料都會保留。")
+            }
+            .alert("檢查更新失敗", isPresented: $updateError) {
+                Button("開啟雲端資料夾") { openURL(Self.driveFolderURL) }
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("無法讀取雲端資料夾，請確認網路連線後再試，或直接開啟雲端資料夾下載最新版。")
+            }
+        }
+    }
+
+    static let driveFolderID = "1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-"
+    static let driveFolderURL = "https://drive.google.com/drive/folders/1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-"
+
+    /// 讀雲端資料夾 embeddedfolderview，解析 ShiBaGPS-iOS-x.y.z.ipa 最高版本比對。
+    private func checkForUpdate() {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        Task {
+            defer { checkingUpdate = false }
+            do {
+                let url = URL(string: "https://drive.google.com/embeddedfolderview?id=\(Self.driveFolderID)")!
+                var request = URLRequest(url: url)
+                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                let (data, _) = try await URLSession.shared.data(for: request)
+                guard let html = String(data: data, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
+                let pattern = #"id="entry-([^"]+)"[\s\S]*?flip-entry-title">ShiBaGPS-iOS-([0-9]+\.[0-9]+\.[0-9]+)\.ipa<"#
+                let regex = try NSRegularExpression(pattern: pattern)
+                let range = NSRange(html.startIndex..., in: html)
+                var best: (version: [Int], text: String, fileID: String)?
+                for match in regex.matches(in: html, range: range) {
+                    guard let idRange = Range(match.range(at: 1), in: html),
+                          let verRange = Range(match.range(at: 2), in: html) else { continue }
+                    let text = String(html[verRange])
+                    let parts = text.split(separator: ".").compactMap { Int($0) }
+                    guard parts.count == 3 else { continue }
+                    if let current = best {
+                        if current.version.lexicographicallyPrecedes(parts) {
+                            best = (parts, text, String(html[idRange]))
+                        }
+                    } else {
+                        best = (parts, text, String(html[idRange]))
+                    }
+                }
+                guard let found = best else { throw URLError(.badServerResponse) }
+                let current = appVersion.split(separator: ".").compactMap { Int($0) }
+                if current.lexicographicallyPrecedes(found.version) {
+                    updateInfo = (found.text, found.fileID)
+                    showUpdateAlert = true
+                } else {
+                    alertText = "目前版本已達最新（\(appVersion)）。"
+                }
+            } catch {
+                updateError = true
             }
         }
     }
@@ -332,6 +403,26 @@ struct SettingsTabView: View {
 
     private var linksCard: some View {
         VStack(spacing: 10) {
+            Button {
+                checkForUpdate()
+            } label: {
+                HStack(spacing: 8) {
+                    if checkingUpdate {
+                        ProgressView().tint(ShibaTheme.navy)
+                    } else {
+                        Text("🔄").font(.title3)
+                    }
+                    Text(checkingUpdate ? "檢查更新中…" : "檢查更新（目前版本 \(appVersion)）").font(.headline)
+                    Spacer()
+                }
+                .foregroundStyle(ShibaTheme.navy)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.card))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(checkingUpdate)
+
             Button {
                 openURL("https://picmingpxset.vercel.app/")
             } label: {

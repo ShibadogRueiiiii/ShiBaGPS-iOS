@@ -1,3 +1,19 @@
+# ShiBaGPS iOS
+
+ShiBaGPS 的 iOS 版，介面與配置比照安卓版 ShiBaGPS。定位引擎基於 MIT 授權開源專案 [Locus](https://github.com/ChrisMack32/Locus) 與 idevice 函式庫（原始 README 保留於下方）。
+
+## 發佈流程（每版固定）
+
+1. 升版號：`project.yml` 的 `MARKETING_VERSION`（檔名含版本號）與 `CURRENT_PROJECT_VERSION` +1。
+2. commit 後 push 到 `main`，GitHub Actions（xcode-27 runner）自動編譯 unsigned IPA 並上傳 artifact `ShiBaGPS-IPA`。
+3. 下載 artifact，IPA 放到 `~/workspace/your_files/ShiBaGPS-iOS-<版本>.ipa`，驗證 Info.plist（名稱／bundle `com.shiba.shibagps`／版本）與 arm64，記錄 SHA-256。
+4. 上傳 Google 雲端公開資料夾 **ShiBaGPS-iOS**（https://drive.google.com/drive/folders/1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg- ）：
+   `/opt/hatch/bin/hatch_gws_cli drive +upload ~/workspace/your_files/ShiBaGPS-iOS-<版本>.ipa --parent 1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-`
+   檔名必須含版本號，App 內「檢查更新」靠檔名判斷最新版。
+5. 用戶第一次用電腦 Sideloadly 安裝並信任開發者；之後可用 SideStore 在手機上續簽與更新。
+
+---
+
 # Locus
 
 Free and open-source iPhone location teleport. Tap the map, search a place, or drive a route — Locus injects coordinates through Apple’s **developer location service** into `locationd`, so Maps and other apps see the spoofed GPS (not just a Wi‑Fi lookup that outdoor GPS will overwrite).
