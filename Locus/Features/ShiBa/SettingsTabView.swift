@@ -43,6 +43,7 @@ struct SettingsTabView: View {
                             .foregroundStyle(.secondary)
                     }
                     connectionCard
+                    signingCard
                     permissionCard
                     linksCard
                     backupCard
@@ -100,10 +101,15 @@ struct SettingsTabView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("連線狀態").font(.headline).foregroundStyle(ShibaTheme.navy)
 
-            statusRow(icon: "link.circle.fill",
-                      title: "配對狀態",
-                      value: pairing.hasPairingFile ? "已配對" : "尚未配對",
-                      ok: pairing.hasPairingFile)
+            if pairing.hasPairingFile {
+                Label("已載入合法信任憑證（RPPairing）", systemImage: "checkmark.seal.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ShibaTheme.green)
+            } else {
+                Label("尚未配對：請先完成本機配對或匯入配對檔", systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ShibaTheme.orange)
+            }
             NavigationLink {
                 PairOnDeviceView()
             } label: {
@@ -143,16 +149,136 @@ struct SettingsTabView: View {
 
             Divider()
 
-            statusRow(icon: "lock.shield.fill",
-                      title: "LocalDevVPN 本機隧道",
-                      value: vpnConnected ? "已連線" : (vpnInstalled ? "未連線" : "尚未安裝"),
-                      ok: vpnConnected)
+            Text("本機迴圈通道（LocalDevVPN）").font(.headline).foregroundStyle(ShibaTheme.navy)
+            HStack(spacing: 10) {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(ShibaTheme.blue)
+                    .frame(width: 24)
+                Text("Tunnel IP").font(.subheadline).foregroundStyle(ShibaTheme.navy)
+                Spacer()
+                Circle().fill(vpnConnected ? ShibaTheme.green : ShibaTheme.orange)
+                    .frame(width: 9, height: 9)
+                Text(LocalDevVPN.detectedTunnelIP ?? "未連線")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            }
             ShibaPrimaryButton(title: vpnInstalled ? "開啟 LocalDevVPN 連線" : "安裝 LocalDevVPN",
                                systemImage: "lock.shield.fill") {
                 LocalDevVPN.openOrInstall()
             }
-            Text("虛擬定位需要 LocalDevVPN 的本機隧道保持連線；連上後回到 ShiBaGPS 即可瞬移與跑路線。")
-                .font(.caption).foregroundStyle(.secondary)
+
+            Button {
+                session.testHandshake(pairing: pairing)
+            } label: {
+                HStack(spacing: 8) {
+                    if session.handshakeState == .testing {
+                        ProgressView().tint(.white)
+                    } else {
+                        Text("📡").font(.title3)
+                    }
+                    Text(session.handshakeState == .testing ? "握手測試中…" : "測試通道握手（準備連線）")
+                        .font(.headline)
+                    Spacer()
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(session.handshakeState == .testing ? ShibaTheme.navy.opacity(0.55) : ShibaTheme.blue))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(session.handshakeState == .testing)
+
+            handshakeResultView
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("行動網路免 Wi-Fi 巡航 SOP（通道驗收秘訣）")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.navy)
+                Text("1. 確認 LocalDevVPN 已連線（Connect）。")
+                Text("2. 下拉控制中心，暫時關閉「行動數據」（或先連著 Wi-Fi）。")
+                Text("3. 按上方「📡 測試通道握手（準備連線）」。")
+                Text("4. 握手成功後，立刻開回行動數據，即可全程使用 4G／5G 行動網路正常巡航。")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .shibaCard()
+    }
+
+    @ViewBuilder
+    private var handshakeResultView: some View {
+        switch session.handshakeState {
+        case .idle, .testing:
+            EmptyView()
+        case .success(let ms, let channelIP, _):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("✅ 握手成功")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.green)
+                Text("通道 \(channelIP)・耗時 \(ms) ms，連線已保持暖機，現在瞬移／跑路線會直接沿用。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(ShibaTheme.green.opacity(0.12)))
+        case .failure(let title, let advice):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("❌ 握手失敗：\(title)")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.red)
+                Text(advice)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(ShibaTheme.red.opacity(0.10)))
+        }
+    }
+
+    // MARK: - 簽名到期倒數
+
+    /// 免費簽名約 7 天到期。以 App bundle 修改時間推估安裝時間；
+    /// 覆蓋重新簽名安裝後 bundle 時間改變，倒數自動重置。
+    private var signingExpiry: (expiry: Date, remaining: TimeInterval) {
+        let bundlePath = Bundle.main.bundlePath
+        let modified = (try? FileManager.default.attributesOfItem(atPath: bundlePath)[.modificationDate] as? Date) ?? nil
+        let stampKey = "shiba.signing.bundleStamp"
+        let installKey = "shiba.signing.installDate"
+        let defaults = UserDefaults.standard
+        let stamp = modified?.timeIntervalSince1970 ?? 0
+        var install = Date(timeIntervalSince1970: defaults.double(forKey: installKey))
+        if defaults.double(forKey: stampKey) != stamp || defaults.double(forKey: installKey) == 0 {
+            install = modified ?? Date()
+            defaults.set(stamp, forKey: stampKey)
+            defaults.set(install.timeIntervalSince1970, forKey: installKey)
+        }
+        let expiry = install.addingTimeInterval(7 * 24 * 3600)
+        return (expiry, expiry.timeIntervalSinceNow)
+    }
+
+    private var signingCard: some View {
+        let info = signingExpiry
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy/MM/dd HH:mm"
+        let days = max(0, Int(info.remaining) / 86400)
+        let hours = max(0, (Int(info.remaining) % 86400) / 3600)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("免費簽名到期倒數").font(.headline).foregroundStyle(ShibaTheme.navy)
+            HStack(spacing: 10) {
+                Image(systemName: "clock.badge.exclamationmark.fill")
+                    .foregroundStyle(info.remaining < 86400 ? ShibaTheme.red : ShibaTheme.blue)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("預計到期：\(formatter.string(from: info.expiry))")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+                    Text(info.remaining > 0
+                         ? "還剩 \(days) 天 \(hours) 小時；重新簽名覆蓋安裝後，倒數自動重置為 7 天。"
+                         : "簽名可能已到期，請用 Sideloadly 重新簽名覆蓋安裝（資料保留）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

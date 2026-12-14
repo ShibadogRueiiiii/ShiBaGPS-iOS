@@ -31,6 +31,16 @@ enum LocalDevVPN {
         }
     }
 
+    /// 實際偵測到的隧道介面位址（例如 LocalDevVPN 的 10.7.1.1）；未連線回傳 nil。
+    static var detectedTunnelIP: String? {
+        guard isConnected else { return nil }
+        let addresses = tunnelInterfaceAddresses()
+        if let preferred = addresses.first(where: { $0.hasPrefix("10.7.") }) {
+            return preferred
+        }
+        return addresses.first
+    }
+
     static func openInstalled() {
         UIApplication.shared.open(enableURL)
     }

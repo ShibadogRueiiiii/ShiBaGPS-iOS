@@ -13,14 +13,14 @@ enum LocationEngineError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidIP: return "Tunnel IP is invalid. Check Settings → Tunnel IP (usually 10.7.0.1)."
-        case .pairingRead: return "Could not read the RPPairing file. Generate one with idevice_pair in RPPairing mode."
-        case .tunnelCreate: return "Could not open the developer tunnel. Is LocalDevVPN connected on Wi‑Fi?"
-        case .remoteServer: return "Connected to the tunnel but RemoteXPC handshake failed."
-        case .simulationCreate: return "Could not open Apple’s location simulation service."
-        case .locationSet: return "Failed to set simulated coordinates."
-        case .locationClear: return "Failed to clear simulated location."
-        case .notActive: return "No active simulation session."
+        case .invalidIP: return "通道 IP 格式不正確。"
+        case .pairingRead: return "無法讀取 RPPairing 配對憑證，請重新配對或重新匯入配對檔。"
+        case .tunnelCreate: return "無法開啟開發者通道：請確認 LocalDevVPN 已連線，且配對憑證有效（憑證被拒時會出現 Connection Reset）。"
+        case .remoteServer: return "已連上通道，但 RemoteXPC 握手失敗，請重新連線 LocalDevVPN 後再試。"
+        case .simulationCreate: return "無法開啟 Apple 定位模擬服務，請確認開發者模式已開啟。"
+        case .locationSet: return "設定虛擬座標失敗。"
+        case .locationClear: return "清除虛擬定位失敗。"
+        case .notActive: return "目前沒有啟動中的定位模擬連線。"
         }
     }
 
@@ -76,6 +76,23 @@ enum LocationEngine {
         return result
     }
 
+    /// 通道握手測試：用配對憑證經本機迴圈通道建立開發者隧道（RPPairing 認證）
+    /// → RemoteXPC → 定位模擬服務，但不設定座標。成功後保持連線暖機，
+    /// 之後瞬移／路線直接沿用同一條連線。回傳耗時毫秒。
+    static func handshake(pairingPath: String, deviceIP: String) -> Result<Int, LocationEngineError> {
+        var result: Result<Int, LocationEngineError> = .failure(.tunnelCreate)
+        queue.sync {
+            let start = Date()
+            let code = ensureSessionLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+            if code == ok {
+                result = .success(Int(Date().timeIntervalSince(start) * 1000))
+            } else {
+                result = .failure(.from(code: code))
+            }
+        }
+        return result
+    }
+
     private static func cleanup() {
         if let locationSimulation {
             location_simulation_free(locationSimulation)
@@ -104,6 +121,21 @@ enum LocationEngine {
                 return ok
             }
         }
+
+        let ensureCode = ensureSessionLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+        guard ensureCode == ok else { return ensureCode }
+
+        if let setError = location_simulation_set(locationSimulation, latitude, longitude) {
+            idevice_error_free(setError)
+            cleanup()
+            return locationSet
+        }
+        return ok
+    }
+
+    /// 建立（或沿用）隧道＋定位模擬連線，不設定座標。
+    private static func ensureSessionLocked(pairingPath: String, deviceIP: String) -> Int32 {
+        if locationSimulation != nil { return ok }
 
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -152,12 +184,6 @@ enum LocationEngine {
         }
         // location_simulation_new consumes/owns remote server lifecycle alongside handle
         remoteServer = nil
-
-        if let setError = location_simulation_set(locationSimulation, latitude, longitude) {
-            idevice_error_free(setError)
-            cleanup()
-            return locationSet
-        }
         return ok
     }
 

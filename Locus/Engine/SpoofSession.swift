@@ -68,6 +68,13 @@ enum SpoofStatus: Equatable {
     }
 }
 
+enum HandshakeState: Equatable {
+    case idle
+    case testing
+    case success(milliseconds: Int, channelIP: String, at: Date)
+    case failure(title: String, advice: String)
+}
+
 @MainActor
 final class SpoofSession: ObservableObject {
     @Published var status: SpoofStatus = .idle
@@ -80,6 +87,13 @@ final class SpoofSession: ObservableObject {
     @Published var joystickActive = false
     /// 使用者自訂速度（km/h），搖桿與路線共用，持久保存由介面層負責。
     @Published var speedKmh: Double = 18
+    /// 通道握手狀態；成功後連線保持暖機，瞬移／路線直接沿用。
+    @Published var handshakeState: HandshakeState = .idle
+
+    var channelWarmed: Bool {
+        if case .success = handshakeState { return true }
+        return false
+    }
 
     @Published var favorites: [SavedPlace] = []
     @Published var recents: [SavedPlace] = []
@@ -115,6 +129,53 @@ final class SpoofSession: ObservableObject {
         apply(coordinate, pairing: pairing, markRecent: true)
     }
 
+    /// 📡 測試通道握手：真的用配對憑證經迴圈通道建立 DVT 定位模擬連線驗證。
+    func testHandshake(pairing: PairingStore) {
+        guard handshakeState != .testing else { return }
+        guard pairing.hasPairingFile else {
+            handshakeState = .failure(
+                title: "尚未配對",
+                advice: "請先完成本機配對（iOS 27）或匯入 RPPairing 配對檔，再測試握手。")
+            return
+        }
+        guard LocalDevVPN.isConnected else {
+            handshakeState = .failure(
+                title: "LocalDevVPN 未連線",
+                advice: "請先開啟 LocalDevVPN 並連線（Connect），回到 ShiBaGPS 再按一次測試。")
+            return
+        }
+        handshakeState = .testing
+        let pairingPath = pairing.pairingPath
+        let channelIP = TunnelConfig.targetIP
+        Task.detached(priority: .userInitiated) {
+            let result = LocationEngine.handshake(pairingPath: pairingPath, deviceIP: channelIP)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let ms):
+                    self.handshakeState = .success(milliseconds: ms, channelIP: channelIP, at: Date())
+                    self.lastError = nil
+                    self.beginBackground()
+                case .failure(let error):
+                    self.handshakeState = .failure(
+                        title: Self.handshakeFailureTitle(error),
+                        advice: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private static func handshakeFailureTitle(_ error: LocationEngineError) -> String {
+        switch error {
+        case .pairingRead: return "配對憑證讀取失敗"
+        case .tunnelCreate: return "通道無回應或憑證被拒（Connection Reset）"
+        case .remoteServer: return "RemoteXPC 握手失敗"
+        case .simulationCreate: return "定位模擬服務開啟失敗"
+        case .invalidIP: return "通道 IP 不正確"
+        case .locationSet, .locationClear, .notActive: return "握手失敗"
+        }
+    }
+
     func stop(pairing: PairingStore) {
         routeTask?.cancel()
         routeTask = nil
@@ -128,6 +189,7 @@ final class SpoofSession: ObservableObject {
         case .success:
             simulated = nil
             status = .idle
+            handshakeState = .idle
             endBackground()
             // Keep location updates running so the map puck / locate button
             // can return to the real GPS fix (not the leftover pin).

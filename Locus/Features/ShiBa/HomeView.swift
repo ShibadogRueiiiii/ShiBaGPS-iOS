@@ -205,13 +205,14 @@ struct HomeView: View {
     private var statusLabel: String {
         if !pairing.hasPairingFile { return "未配對" }
         if session.isSpoofing { return "虛擬定位中" }
+        if session.channelWarmed { return "通道已握手" }
         if LocalDevVPN.isConnected { return "本機隧道已連接" }
         return "隧道未連線"
     }
 
     private var statusColor: Color {
         if !pairing.hasPairingFile { return ShibaTheme.red }
-        if session.isSpoofing { return ShibaTheme.green }
+        if session.isSpoofing || session.channelWarmed { return ShibaTheme.green }
         if LocalDevVPN.isConnected { return ShibaTheme.blue }
         return ShibaTheme.orange
     }
