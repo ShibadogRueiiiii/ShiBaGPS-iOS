@@ -120,6 +120,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>localdevvpn</string>
+		<string>clashmi</string>
 		<string>pikminbloom</string>
 	</array>
 	<key>CFBundleURLTypes</key>

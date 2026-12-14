@@ -71,7 +71,7 @@ struct ExecuteRouteSheet: View {
                             .foregroundStyle(ShibaTheme.orange)
                     }
                     if !LocalDevVPN.isConnected {
-                        Label("LocalDevVPN 尚未連線：請先開啟 LocalDevVPN 並連上隧道。", systemImage: "exclamationmark.triangle.fill")
+                        Label("迴圈隧道尚未連線：請先開啟 LocalDevVPN 或 Clash Mi 並連上隧道。", systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline)
                             .foregroundStyle(ShibaTheme.orange)
                     }

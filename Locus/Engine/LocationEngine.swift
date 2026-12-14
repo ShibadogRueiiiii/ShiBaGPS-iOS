@@ -15,8 +15,8 @@ enum LocationEngineError: LocalizedError {
         switch self {
         case .invalidIP: return "通道 IP 格式不正確。"
         case .pairingRead: return "無法讀取 RPPairing 配對憑證，請重新配對或重新匯入配對檔。"
-        case .tunnelCreate: return "無法開啟開發者通道：請確認 LocalDevVPN 已連線，且配對憑證有效（憑證被拒時會出現 Connection Reset）。"
-        case .remoteServer: return "已連上通道，但 RemoteXPC 握手失敗，請重新連線 LocalDevVPN 後再試。"
+        case .tunnelCreate: return "無法開啟開發者通道：請確認迴圈隧道（LocalDevVPN／Clash Mi）已連線，且配對憑證有效（憑證被拒時會出現 Connection Reset）。"
+        case .remoteServer: return "已連上通道，但 RemoteXPC 握手失敗，請重新連線迴圈隧道（LocalDevVPN／Clash Mi）後再試。"
         case .simulationCreate: return "無法開啟 Apple 定位模擬服務，請確認開發者模式已開啟。"
         case .locationSet: return "設定虛擬座標失敗。"
         case .locationClear: return "清除虛擬定位失敗。"

@@ -140,8 +140,8 @@ final class SpoofSession: ObservableObject {
         }
         guard LocalDevVPN.isConnected else {
             handshakeState = .failure(
-                title: "LocalDevVPN 未連線",
-                advice: "請先開啟 LocalDevVPN 並連線（Connect），回到 ShiBaGPS 再按一次測試。")
+                title: "迴圈隧道未連線",
+                advice: "請先開啟迴圈隧道並連線（LocalDevVPN 按 Connect，或 Clash Mi 的 Loopback 已連線），回到 ShiBaGPS 再按一次測試。")
             return
         }
         handshakeState = .testing
@@ -173,7 +173,7 @@ final class SpoofSession: ObservableObject {
         }
         lines.append("請依序檢查：")
         lines.append("① 先連 Wi-Fi，或下拉控制中心暫時關閉「行動數據」再按握手（行動網路下直接握手常被擋，照 SOP 成功後再開回）。")
-        lines.append("② 確認 LocalDevVPN 已連線（Connect），Tunnel IP 有顯示。")
+        lines.append("② 確認迴圈隧道已連線（LocalDevVPN／Clash Mi Loopback），Tunnel IP 有顯示。")
         lines.append("③ 重新在本機配對：先「移除配對檔」，再「在本機配對」重新產生憑證。")
         lines.append("④ 確認 iPhone「設定 → 隱私權與安全性 → 開發者模式」已開啟。")
         return lines.joined(separator: "\n")

@@ -58,6 +58,27 @@ enum LocalDevVPN {
         }
     }
 
+    // MARK: - Clash Mi（LocalDevVPN 下架後的新用戶迴圈隧道）
+
+    static let clashMiAppStoreURL = URL(string: "https://apps.apple.com/tw/app/clash-mi/id6744321968")!
+    static let clashMiDetectURL = URL(string: "clashmi://")!
+
+    static var isClashMiInstalled: Bool {
+        UIApplication.shared.canOpenURL(clashMiDetectURL)
+    }
+
+    /// 開啟迴圈隧道 App：優先 LocalDevVPN，其次 Clash Mi，都沒有就去 App Store 裝 Clash Mi。
+    /// LocalDevVPN 已於 2026-12-10 下架，新用戶改用 Clash Mi（Loopback 設定）。
+    static func openTunnelApp() {
+        if isInstalled {
+            openInstalled()
+        } else if isClashMiInstalled {
+            UIApplication.shared.open(clashMiDetectURL)
+        } else {
+            UIApplication.shared.open(clashMiAppStoreURL)
+        }
+    }
+
     /// UDP `connect` sends nothing. The kernel only picks the source address for the route.
     private static func udpRouteSourceAddress(for host: String) -> String? {
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)

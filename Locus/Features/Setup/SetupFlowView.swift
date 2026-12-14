@@ -312,7 +312,7 @@ struct SetupFlowView: View {
 
                     Text(localDevVPNInstalled
                          ? "LocalDevVPN 已安裝。開啟它啟用 ShiBaGPS 需要的本機隧道，再回到這裡。"
-                         : "LocalDevVPN 會建立本機隧道，讓 ShiBaGPS 能與手機的定位系統溝通。安裝並開啟後，即可開始瞬移。")
+                         : "迴圈隧道會讓 ShiBaGPS 能與手機的定位系統溝通。LocalDevVPN 已下架，新用戶請安裝免費的 Clash Mi 並匯入 Loopback 設定（檢核網站有逐步教學），連線後即可開始瞬移。")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -324,8 +324,8 @@ struct SetupFlowView: View {
                         tipRow(systemImage: "checkmark.circle.fill", title: "已安裝", detail: "LocalDevVPN 已在這台 iPhone 上。")
                         tipRow(systemImage: "power.circle.fill", title: "連線", detail: "點下方開啟並啟動隧道，之後會自動回到 ShiBaGPS。")
                     } else {
-                        tipRow(systemImage: "arrow.down.app.fill", title: "安裝", detail: "從 App Store 取得 LocalDevVPN。")
-                        tipRow(systemImage: "power.circle.fill", title: "連線", detail: "開啟它並啟用 VPN，預設 IP 不要更改。")
+                        tipRow(systemImage: "arrow.down.app.fill", title: "安裝", detail: "從 App Store 取得免費的 Clash Mi（LocalDevVPN 已下架）。")
+                        tipRow(systemImage: "power.circle.fill", title: "連線", detail: "匯入 Loopback 設定後開啟連線，預設 IP 不要更改。")
                     }
                     tipRow(systemImage: "wifi", title: "第一次瞬移請用 Wi‑Fi", detail: "第一次瞬移請在 Wi‑Fi 下進行，之後切換行動網路也能持續運作。")
                 }
@@ -338,15 +338,11 @@ struct SetupFlowView: View {
 
             VStack(spacing: 12) {
                 Button {
-                    if localDevVPNInstalled {
-                        LocalDevVPN.openInstalled()
-                    } else {
-                        LocalDevVPN.openAppStore()
-                    }
+                    LocalDevVPN.openTunnelApp()
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: localDevVPNInstalled ? "lock.shield.fill" : "apple.logo")
-                        Text(localDevVPNInstalled ? "開啟 LocalDevVPN" : "取得 LocalDevVPN")
+                        Text(localDevVPNInstalled ? "開啟 LocalDevVPN" : (LocalDevVPN.isClashMiInstalled ? "開啟 Clash Mi" : "取得 Clash Mi（免費）"))
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)

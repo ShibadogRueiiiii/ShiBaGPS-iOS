@@ -175,8 +175,8 @@ struct PairOnDeviceView: View {
                 Text("配對完成")
                     .font(.title3.weight(.bold))
                 Text(mode == .embedded
-                     ? "下一步設定 LocalDevVPN。"
-                     : "配對檔已保存。連上 LocalDevVPN 後即可瞬移。")
+                     ? "下一步設定迴圈隧道（LocalDevVPN／Clash Mi）。"
+                     : "配對檔已保存。連上迴圈隧道（LocalDevVPN／Clash Mi）後即可瞬移。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

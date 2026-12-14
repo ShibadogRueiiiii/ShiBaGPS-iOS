@@ -13,6 +13,7 @@ struct SettingsTabView: View {
 
     @State private var vpnConnected = LocalDevVPN.isConnected
     @State private var vpnInstalled = LocalDevVPN.isInstalled
+    @State private var clashMiInstalled = LocalDevVPN.isClashMiInstalled
     @State private var notificationStatus = "檢查中"
     @State private var locationStatus = "檢查中"
     @State private var showPairingImporter = false
@@ -222,7 +223,7 @@ struct SettingsTabView: View {
 
             Divider()
 
-            Text("本機迴圈通道（LocalDevVPN）").font(.headline).foregroundStyle(ShibaTheme.navy)
+            Text("本機迴圈通道（LocalDevVPN／Clash Mi）").font(.headline).foregroundStyle(ShibaTheme.navy)
             HStack(spacing: 10) {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(ShibaTheme.blue)
@@ -234,9 +235,10 @@ struct SettingsTabView: View {
                 Text(LocalDevVPN.detectedTunnelIP ?? "未連線")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             }
-            ShibaPrimaryButton(title: vpnInstalled ? "開啟 LocalDevVPN 連線" : "安裝 LocalDevVPN",
+            ShibaPrimaryButton(title: vpnInstalled ? "開啟 LocalDevVPN 連線"
+                                        : (clashMiInstalled ? "開啟 Clash Mi 連線" : "安裝 Clash Mi（免費）"),
                                systemImage: "lock.shield.fill") {
-                LocalDevVPN.openOrInstall()
+                LocalDevVPN.openTunnelApp()
             }
 
             Button {
@@ -278,7 +280,7 @@ struct SettingsTabView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("行動網路免 Wi-Fi 巡航 SOP（通道驗收秘訣）")
                     .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.navy)
-                Text("1. 確認 LocalDevVPN 已連線（Connect）。")
+                Text("1. 確認迴圈隧道已連線（LocalDevVPN 按 Connect，或 Clash Mi 的 Loopback 已連線）。")
                 Text("2. 下拉控制中心，暫時關閉「行動數據」（或先連著 Wi-Fi）。")
                 Text("3. 按上方「📡 測試通道握手（準備連線）」。")
                 Text("4. 握手成功後，立刻開回行動數據，即可全程使用 4G／5G 行動網路正常巡航。")
@@ -637,6 +639,7 @@ struct SettingsTabView: View {
     private func refreshStatuses() {
         vpnConnected = LocalDevVPN.isConnected
         vpnInstalled = LocalDevVPN.isInstalled
+        clashMiInstalled = LocalDevVPN.isClashMiInstalled
         pairing.refresh()
         health.refreshAuthorization()
         switch CLLocationManager().authorizationStatus {

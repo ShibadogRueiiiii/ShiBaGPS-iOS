@@ -126,7 +126,7 @@ final class PairOnDeviceService: ObservableObject {
         teardown()
         Self.postPlainNotification(
             title: "Locus paired",
-            body: "RPPairing is ready. Connect LocalDevVPN, then teleport."
+            body: "配對憑證已就緒。連上迴圈隧道（LocalDevVPN／Clash Mi）後即可瞬移。"
         )
     }
 
