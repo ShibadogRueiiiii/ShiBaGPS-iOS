@@ -46,6 +46,8 @@
 	<string>ShiBaGPS 讀取今日步數，顯示在步數分頁並判斷是否達到目標與單日上限。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>ShiBaGPS 將步數寫入 Apple 健康，供 Pikmin Bloom 等遊戲讀取。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ShiBaGPS 只讀取相簿中最後一張截圖，供柴狗炮台截圖瞄準預覽，截圖僅在本機顯示、不會上傳。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ShiBaGPS 使用區域網路連線至本機開發者通道（LocalDevVPN）執行虛擬定位，資料僅在設備本機處理。</string>
 	<key>NSBonjourServices</key>

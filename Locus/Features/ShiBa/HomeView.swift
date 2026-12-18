@@ -1,5 +1,6 @@
 import CoreLocation
 import MapKit
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -48,6 +49,8 @@ struct HomeView: View {
     @State private var shotScreenBearing: Double?
     @State private var shotDragMode = 0 // 0 未定、1 拖起點、2 畫線
     @State private var shotMessage: String?
+    @State private var isLoadingLatestShot = false
+    @State private var showPhotoPermissionAlert = false
     @State private var placeResults: [PlaceResult] = []
     @State private var showPlaceResults = false
     @State private var isSearchingPlace = false
@@ -589,6 +592,16 @@ struct HomeView: View {
             }
         }
         .presentationDetents([.large])
+        .alert("需要相簿存取權限", isPresented: $showPhotoPermissionAlert) {
+            Button("前往設定") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("「貼上最後一張截圖」需要讀取相簿權限，只會讀最後一張截圖供炮台瞄準、不會上傳。請到「設定 → ShiBaGPS → 照片」改為「完整存取」，或改用下方「選截圖」／「貼上圖片」。")
+        }
     }
 
     private var cannonMap: some View {
@@ -683,6 +696,21 @@ struct HomeView: View {
                     screenshotPreview
                         .frame(height: 430)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    ShibaPrimaryButton(
+                        title: isLoadingLatestShot ? "讀取最後一張截圖中…" : "📸 貼上最後一張截圖",
+                        color: ShibaTheme.blue,
+                        enabled: !isLoadingLatestShot
+                    ) {
+                        loadLatestScreenshot()
+                    }
+                    if isLoadingLatestShot {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("正在從相簿讀取最後一張截圖…")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     HStack(spacing: 8) {
                         PhotosPicker(selection: $screenshotItem, matching: .images) {
                             HStack(spacing: 6) {
@@ -831,7 +859,7 @@ struct HomeView: View {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.largeTitle)
                             .foregroundStyle(ShibaTheme.blue)
-                        Text("尚未匯入截圖\n按下方「選截圖」或「貼上圖片」")
+                        Text("尚未匯入截圖\n按下方「📸 貼上最後一張截圖」\n或「選截圖」／「貼上圖片」")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -925,6 +953,88 @@ struct HomeView: View {
             setScreenshot(image)
         } else {
             shotMessage = "剪貼簿裡沒有圖片：請先在遊戲截圖，或到相簿複製截圖後再貼上。"
+        }
+    }
+
+    /// 一鍵讀相簿最後一張截圖（優先 .photoScreenshot，沒有才用最新照片）。
+    private func loadLatestScreenshot() {
+        guard !isLoadingLatestShot else { return }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        switch status {
+        case .authorized, .limited:
+            fetchLatestScreenshot(limited: status == .limited)
+        case .notDetermined:
+            isLoadingLatestShot = true
+            shotMessage = nil
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { newStatus in
+                DispatchQueue.main.async {
+                    switch newStatus {
+                    case .authorized, .limited:
+                        fetchLatestScreenshot(limited: newStatus == .limited)
+                    default:
+                        isLoadingLatestShot = false
+                        shotMessage = "未取得相簿權限，無法自動讀最後一張截圖；可改用「選截圖」或「貼上圖片」。"
+                        showPhotoPermissionAlert = true
+                    }
+                }
+            }
+        default: // .denied / .restricted
+            shotMessage = "相簿權限未開啟，無法自動讀最後一張截圖；請到設定開啟完整存取，或改用「選截圖」／「貼上圖片」。"
+            showPhotoPermissionAlert = true
+        }
+    }
+
+    private func fetchLatestScreenshot(limited: Bool) {
+        isLoadingLatestShot = true
+        shotMessage = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            options.fetchLimit = 200
+            let result = PHAsset.fetchAssets(with: .image, options: options)
+            var latestScreenshot: PHAsset?
+            var latestPhoto: PHAsset?
+            result.enumerateObjects { asset, _, stop in
+                if latestPhoto == nil { latestPhoto = asset }
+                if asset.mediaSubtypes.contains(.photoScreenshot) {
+                    latestScreenshot = asset
+                    stop.pointee = true
+                }
+            }
+            guard let asset = latestScreenshot ?? latestPhoto else {
+                DispatchQueue.main.async {
+                    isLoadingLatestShot = false
+                    shotMessage = limited
+                        ? "目前是有限存取，相簿裡讀不到截圖。請到「設定 → ShiBaGPS → 照片」改為「完整存取」，或改用「選截圖」／「貼上圖片」。"
+                        : "相簿裡還沒有照片：請先在遊戲截圖，再回來按「📸 貼上最後一張截圖」。"
+                    if limited { showPhotoPermissionAlert = true }
+                }
+                return
+            }
+            let requestOptions = PHImageRequestOptions()
+            requestOptions.deliveryMode = .highQualityFormat
+            requestOptions.resizeMode = .none
+            requestOptions.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: PHImageManagerMaximumSize,
+                contentMode: .aspectFit,
+                options: requestOptions
+            ) { image, info in
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                if degraded { return } // 等原圖回來
+                DispatchQueue.main.async {
+                    isLoadingLatestShot = false
+                    if let image {
+                        setScreenshot(image)
+                        if limited {
+                            shotMessage = "目前是有限存取，讀到的可能不是最新截圖；建議到「設定 → ShiBaGPS → 照片」改為「完整存取」。"
+                        }
+                    } else {
+                        shotMessage = "最後一張截圖讀取失敗，請改用「選截圖」或「貼上圖片」再試。"
+                    }
+                }
+            }
         }
     }
 
