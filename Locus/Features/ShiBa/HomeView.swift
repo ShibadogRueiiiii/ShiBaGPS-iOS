@@ -1,6 +1,8 @@
 import CoreLocation
 import MapKit
+import PhotosUI
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     @Binding var selectedTab: Int
@@ -15,6 +17,7 @@ struct HomeView: View {
     @AppStorage("shiba.coordinateText") private var coordinateText: String = ""
     @AppStorage("shiba.cannonDistance") private var cannonDistanceText: String = ""
     @AppStorage("shiba.cannonBearing") private var cannonBearing: Double = 0
+    @AppStorage("shiba.cannonNorthOffset") private var cannonNorthOffset: Double = 0
 
     @State private var camera: MapCameraPosition = .region(MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 22.6273, longitude: 120.3014), // 高雄中央公園
@@ -31,6 +34,14 @@ struct HomeView: View {
     @State private var alertText: String?
     @State private var showCannonAim = false
     @State private var cannonAim: CLLocationCoordinate2D?
+    @State private var showScreenshotAim = false
+    @State private var screenshotItem: PhotosPickerItem?
+    @State private var screenshotImage: UIImage?
+    @State private var shotStart = CGPoint(x: 0.5, y: 0.5) // 正規化座標（相對截圖顯示範圍）
+    @State private var shotEnd: CGPoint?
+    @State private var shotScreenBearing: Double?
+    @State private var shotDragMode = 0 // 0 未定、1 拖起點、2 畫線
+    @State private var shotMessage: String?
     @State private var placeResults: [PlaceResult] = []
     @State private var showPlaceResults = false
     @State private var isSearchingPlace = false
@@ -89,6 +100,7 @@ struct HomeView: View {
         .onChange(of: speedKmh) { _, value in session.speedKmh = value }
         .sheet(isPresented: $showSpeedSheet) { speedSheet }
         .sheet(isPresented: $showCannonAim) { cannonAimSheet }
+        .sheet(isPresented: $showScreenshotAim) { screenshotAimSheet }
         .sheet(isPresented: $showPlaceResults) { placeResultsSheet }
         .sheet(isPresented: $showPointList) { pointListSheet }
         .sheet(isPresented: $showSaveSheet) { saveSheet }
@@ -388,7 +400,7 @@ struct HomeView: View {
 
     private var cannonPanel: some View {
         VStack(spacing: 10) {
-            Text("先在遊戲探險頁看與目標的距離，再回來輸入距離、瞄準方向發射。iOS 需切回 ShiBaGPS 操作，發射後切回遊戲，結果與安卓版相同。")
+            Text("先在遊戲探險頁看與目標的距離，再回來輸入距離、瞄準方向發射。可用地圖畫線，或 📸 匯入遊戲截圖畫線瞄準（更準）。iOS 需切回 ShiBaGPS 操作，發射後切回遊戲，結果與安卓版相同。")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let sim = session.simulated {
@@ -415,12 +427,14 @@ struct HomeView: View {
                     .tint(ShibaTheme.blue)
                     .onChange(of: cannonBearing) { _, _ in syncCannonAimFromBearing() }
             }
-            HStack(spacing: 10) {
-                ShibaPrimaryButton(title: "瞄準方向", systemImage: "scope", color: ShibaTheme.orange) {
+            HStack(spacing: 8) {
+                ShibaPrimaryButton(title: "地圖瞄準", systemImage: "scope", color: ShibaTheme.orange) {
                     syncCannonAimFromBearing()
                     showCannonAim = true
                 }
-                .frame(width: 140)
+                ShibaPrimaryButton(title: "📸 截圖瞄準", color: ShibaTheme.orange) {
+                    showScreenshotAim = true
+                }
                 ShibaPrimaryButton(title: "💥 發射") {
                     fireCannon()
                 }
@@ -447,6 +461,7 @@ struct HomeView: View {
         runner.stop()
         session.applyCoordinate(target, pairing: pairing)
         showCannonAim = false
+        showScreenshotAim = false
         withAnimation {
             camera = .region(MKCoordinateRegion(
                 center: target,
@@ -541,6 +556,258 @@ struct HomeView: View {
                 cannonBearing = bearingDegrees(from: sim, to: coord)
             })
         }
+    }
+
+
+    // MARK: - 📸 炮台截圖畫線瞄準
+
+    private var screenshotAimSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Text("在遊戲地圖讓藍點與目標同框截圖，匯入後把藍色起點拖到截圖中的藍點位置，再從起點往目標拖拉畫線（線長不管、只取方向）。截圖只在本機預覽，不會上傳。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    screenshotPreview
+                        .frame(height: 430)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    HStack(spacing: 8) {
+                        PhotosPicker(selection: $screenshotItem, matching: .images) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "photo.on.rectangle")
+                                Text(screenshotImage == nil ? "選截圖" : "換截圖").font(.headline)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.orange))
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        ShibaPrimaryButton(title: "貼上圖片", systemImage: "doc.on.clipboard", color: ShibaTheme.orange) {
+                            pasteScreenshot()
+                        }
+                        if screenshotImage != nil {
+                            Button {
+                                clearScreenshot()
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.headline)
+                                    .foregroundStyle(ShibaTheme.red)
+                                    .frame(width: 48)
+                                    .padding(.vertical, 13)
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.card))
+                                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if let shotMessage {
+                        Text(shotMessage)
+                            .font(.caption).foregroundStyle(ShibaTheme.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack(spacing: 8) {
+                        Text("方向 \(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
+                            .font(.headline).foregroundStyle(ShibaTheme.navy)
+                        Spacer()
+                        if let shotScreenBearing {
+                            Text("畫面角度 \(Int(shotScreenBearing.rounded()))°")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            cannonNorthOffset = max(-180, cannonNorthOffset - 1)
+                        } label: { Image(systemName: "minus.circle.fill").font(.title3) }
+                        VStack(spacing: 2) {
+                            Text("北向偏移 \(Int(cannonNorthOffset.rounded()))°")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+                            Slider(value: $cannonNorthOffset, in: -180...180, step: 1)
+                                .tint(ShibaTheme.blue)
+                        }
+                        Button {
+                            cannonNorthOffset = min(180, cannonNorthOffset + 1)
+                        } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                    }
+                    Text("遊戲地圖若有旋轉（不是正北朝上），調整北向偏移，讓預覽右上角指南針與遊戲地圖的北向一致；實際方位＝畫面角度＋偏移，偏移會記住。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
+                            .keyboardType(.numberPad)
+                            .padding(.horizontal, 12).padding(.vertical, 11)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.card))
+                        Text("公尺").foregroundStyle(.secondary)
+                    }
+                    ShibaPrimaryButton(title: "💥 發射") {
+                        fireCannon()
+                    }
+                }
+                .padding(16)
+            }
+            .background(ShibaTheme.background.ignoresSafeArea())
+            .navigationTitle("📸 截圖瞄準")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showScreenshotAim = false }
+                }
+            }
+            .onChange(of: screenshotItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        await MainActor.run { setScreenshot(image) }
+                    } else {
+                        await MainActor.run { shotMessage = "這張圖片讀取失敗，請換一張截圖再試。" }
+                    }
+                }
+            }
+            .onChange(of: cannonNorthOffset) { _, _ in
+                applyShotBearing()
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var screenshotPreview: some View {
+        GeometryReader { geo in
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(ShibaTheme.card)
+                if let image = screenshotImage {
+                    let rect = fittedRect(imageSize: image.size, in: geo.size)
+                    Image(uiImage: image)
+                        .resizable()
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                    if let shotEnd {
+                        Path { path in
+                            path.move(to: shotPoint(shotStart, in: rect))
+                            path.addLine(to: shotPoint(shotEnd, in: rect))
+                        }
+                        .stroke(ShibaTheme.red, lineWidth: 4)
+                        Image(systemName: "scope")
+                            .font(.title2.bold())
+                            .foregroundStyle(ShibaTheme.red)
+                            .position(shotPoint(shotEnd, in: rect))
+                    }
+                    ZStack {
+                        Circle().fill(ShibaTheme.blue).frame(width: 24, height: 24)
+                        Circle().stroke(.white, lineWidth: 3).frame(width: 24, height: 24)
+                        Circle().fill(.white).frame(width: 6, height: 6)
+                    }
+                    .position(shotPoint(shotStart, in: rect))
+                    // 小指南針：北向箭頭（偏移為正時北在畫面左偏，與實際方位＝畫面角度＋偏移一致）
+                    VStack(spacing: 1) {
+                        Image(systemName: "location.north.fill")
+                            .font(.title3.bold())
+                            .foregroundStyle(ShibaTheme.red)
+                            .rotationEffect(.degrees(-cannonNorthOffset))
+                        Text("北").font(.caption2.bold()).foregroundStyle(ShibaTheme.navy)
+                    }
+                    .padding(8)
+                    .background(Circle().fill(.white.opacity(0.85)))
+                    .position(x: geo.size.width - 34, y: 34)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.largeTitle)
+                            .foregroundStyle(ShibaTheme.blue)
+                        Text("尚未匯入截圖\n按下方「選截圖」或「貼上圖片」")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard let image = screenshotImage else { return }
+                    let rect = fittedRect(imageSize: image.size, in: geo.size)
+                    if shotDragMode == 0 {
+                        let startPx = shotPoint(shotStart, in: rect)
+                        let dx = value.startLocation.x - startPx.x
+                        let dy = value.startLocation.y - startPx.y
+                        shotDragMode = (dx * dx + dy * dy < 44 * 44) ? 1 : 2
+                    }
+                    let normalized = CGPoint(
+                        x: min(1, max(0, (value.location.x - rect.minX) / rect.width)),
+                        y: min(1, max(0, (value.location.y - rect.minY) / rect.height))
+                    )
+                    if shotDragMode == 1 {
+                        shotStart = normalized
+                    } else {
+                        shotEnd = normalized
+                    }
+                    updateShotBearing(rect: rect)
+                }
+                .onEnded { _ in shotDragMode = 0 }
+            )
+        }
+    }
+
+    private func fittedRect(imageSize: CGSize, in container: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: (container.width - size.width) / 2,
+                      y: (container.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    private func shotPoint(_ normalized: CGPoint, in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.minX + normalized.x * rect.width,
+                y: rect.minY + normalized.y * rect.height)
+    }
+
+    private func updateShotBearing(rect: CGRect) {
+        guard let shotEnd else { return }
+        let dx = (shotEnd.x - shotStart.x) * rect.width
+        let dy = (shotEnd.y - shotStart.y) * rect.height
+        guard dx != 0 || dy != 0 else { return }
+        // 畫面正上方＝正北：bearing = atan2(dx, -dy)
+        var deg = atan2(dx, -dy) * 180 / .pi
+        deg = (deg + 360).truncatingRemainder(dividingBy: 360)
+        shotScreenBearing = deg
+        applyShotBearing()
+    }
+
+    private func applyShotBearing() {
+        guard let shotScreenBearing else { return }
+        cannonBearing = (shotScreenBearing + cannonNorthOffset + 360)
+            .truncatingRemainder(dividingBy: 360)
+        syncCannonAimFromBearing()
+    }
+
+    private func setScreenshot(_ image: UIImage) {
+        screenshotImage = image
+        shotStart = CGPoint(x: 0.5, y: 0.5)
+        shotEnd = nil
+        shotScreenBearing = nil
+        shotMessage = nil
+    }
+
+    private func pasteScreenshot() {
+        if let image = UIPasteboard.general.image {
+            setScreenshot(image)
+        } else {
+            shotMessage = "剪貼簿裡沒有圖片：請先在遊戲截圖，或到相簿複製截圖後再貼上。"
+        }
+    }
+
+    private func clearScreenshot() {
+        screenshotImage = nil
+        screenshotItem = nil
+        shotStart = CGPoint(x: 0.5, y: 0.5)
+        shotEnd = nil
+        shotScreenBearing = nil
+        shotMessage = nil
     }
 
     private var routePanel: some View {

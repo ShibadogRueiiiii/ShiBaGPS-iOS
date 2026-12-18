@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// ShiBaGPS 五分頁：首頁｜路徑庫｜步數｜設定｜🍄 掃菇區（比照安卓版，討論區已改掃菇區）。
+/// ShiBaGPS 四分頁：首頁｜路徑庫｜步數｜設定。
 struct RootView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var runner: RouteRunner
@@ -29,9 +29,6 @@ struct RootView: View {
             SettingsTabView()
                 .tabItem { Label("設定", systemImage: "gearshape.fill") }
                 .tag(3)
-            MushroomView(selectedTab: $selectedTab)
-                .tabItem { Label("🍄 掃菇區", systemImage: "list.bullet.clipboard.fill") }
-                .tag(4)
         }
         .tint(ShibaTheme.blue)
         .onChange(of: runner.isRunning) { _, running in
