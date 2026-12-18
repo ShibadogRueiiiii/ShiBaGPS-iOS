@@ -34,10 +34,16 @@ struct HomeView: View {
     @State private var alertText: String?
     @State private var showCannonAim = false
     @State private var cannonAim: CLLocationCoordinate2D?
+    @State private var cannonStep = 0 // 0 輸入距離、1 瞄準方向
+    @State private var cannonMapStart: CLLocationCoordinate2D?
+    @State private var cannonMapStartSet = false
+    @State private var cannonMapDragMode = 0 // 0 未定、1 拖初始點、2 畫線
+    @FocusState private var cannonDistanceFocused: Bool
     @State private var showScreenshotAim = false
     @State private var screenshotItem: PhotosPickerItem?
     @State private var screenshotImage: UIImage?
-    @State private var shotStart = CGPoint(x: 0.5, y: 0.5) // 正規化座標（相對截圖顯示範圍）
+    @State private var shotStart: CGPoint? // 正規化座標（相對截圖顯示範圍），用戶自己點選初始點
+    @State private var shotStartSet = false
     @State private var shotEnd: CGPoint?
     @State private var shotScreenBearing: Double?
     @State private var shotDragMode = 0 // 0 未定、1 拖起點、2 畫線
@@ -45,6 +51,7 @@ struct HomeView: View {
     @State private var placeResults: [PlaceResult] = []
     @State private var showPlaceResults = false
     @State private var isSearchingPlace = false
+    @State private var placeQuery = ""
 
     private var isRoutePanel: Bool { panelRaw == "route" }
 
@@ -412,39 +419,102 @@ struct HomeView: View {
                     .font(.caption).foregroundStyle(ShibaTheme.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
-                TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
-                    .keyboardType(.numberPad)
-                    .padding(.horizontal, 12).padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.background))
-                Text("公尺").foregroundStyle(.secondary)
-            }
-            HStack(spacing: 8) {
-                Text("方向 \(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
-                    .frame(width: 110, alignment: .leading)
-                Slider(value: $cannonBearing, in: 0...359, step: 1)
-                    .tint(ShibaTheme.blue)
-                    .onChange(of: cannonBearing) { _, _ in syncCannonAimFromBearing() }
-            }
-            HStack(spacing: 8) {
-                ShibaPrimaryButton(title: "地圖瞄準", systemImage: "scope", color: ShibaTheme.orange) {
-                    syncCannonAimFromBearing()
-                    showCannonAim = true
+            if cannonStep == 0 {
+                Text("第一步・輸入距離")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.navy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
+                        .keyboardType(.numberPad)
+                        .focused($cannonDistanceFocused)
+                        .submitLabel(.done)
+                        .onSubmit { confirmCannonDistance() }
+                        .padding(.horizontal, 12).padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.background))
+                    Text("公尺").foregroundStyle(.secondary)
                 }
-                ShibaPrimaryButton(title: "📸 截圖瞄準", color: ShibaTheme.orange) {
-                    showScreenshotAim = true
+                ShibaPrimaryButton(title: "確定", systemImage: "checkmark.circle.fill") {
+                    confirmCannonDistance()
                 }
-                ShibaPrimaryButton(title: "💥 發射") {
+            } else {
+                Text("第二步・瞄準方向")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(ShibaTheme.navy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Text("✅ 已確定距離 \(cannonDistanceSummary) 公尺")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+                    Spacer()
+                    Button("改距離") {
+                        cannonStep = 0
+                        cannonDistanceFocused = true
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.blue)
+                }
+                HStack(spacing: 8) {
+                    Text("方向 \(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+                        .frame(width: 110, alignment: .leading)
+                    Slider(value: $cannonBearing, in: 0...359, step: 1)
+                        .tint(ShibaTheme.blue)
+                        .onChange(of: cannonBearing) { _, _ in syncCannonAimFromBearing() }
+                }
+                HStack(spacing: 8) {
+                    ShibaPrimaryButton(title: "地圖瞄準", systemImage: "scope", color: ShibaTheme.orange) {
+                        syncCannonAimFromBearing()
+                        showCannonAim = true
+                    }
+                    ShibaPrimaryButton(title: "📸 截圖瞄準", color: ShibaTheme.orange) {
+                        showScreenshotAim = true
+                    }
+                }
+                ShibaPrimaryButton(title: "💥 發射（\(cannonDistanceSummary) 公尺・\(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°）") {
                     fireCannon()
                 }
             }
         }
     }
 
+    private var cannonDistanceValue: Double? {
+        let digits = cannonDistanceText.filter { $0.isNumber || $0 == "." }
+        guard let distance = Double(digits), distance > 0 else { return nil }
+        return distance
+    }
+
+    private var cannonDistanceSummary: String {
+        guard let distance = cannonDistanceValue else { return "—" }
+        return distance == distance.rounded() ? "\(Int(distance))" : String(format: "%.1f", distance)
+    }
+
+    private func confirmCannonDistance() {
+        guard cannonDistanceValue != nil else {
+            alertText = "請先輸入與目標的距離（公尺），例如 2032762，再按確定。"
+            cannonDistanceFocused = true
+            return
+        }
+        cannonDistanceFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        cannonStep = 1
+    }
+
+    /// 瞄準步驟摘要列：已確定距離＋方位角，可回第一步改距離。
+    private var cannonAimSummary: some View {
+        HStack(spacing: 8) {
+            Text("距離 \(cannonDistanceSummary) 公尺・方向 \(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+            Spacer()
+            Button("改距離") {
+                showCannonAim = false
+                showScreenshotAim = false
+                cannonStep = 0
+                cannonDistanceFocused = true
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.blue)
+        }
+    }
+
     private func syncCannonAimFromBearing() {
-        guard let sim = session.simulated else { return }
-        cannonAim = destinationCoordinate(from: sim, bearingDegrees: cannonBearing, distanceMeters: 800)
+        guard let origin = cannonMapStart ?? session.simulated else { return }
+        cannonAim = destinationCoordinate(from: origin, bearingDegrees: cannonBearing, distanceMeters: 800)
     }
 
     private func fireCannon() {
@@ -452,9 +522,9 @@ struct HomeView: View {
             alertText = "目前還沒有模擬定位：請先瞬移一次，或到設定頁完成通道握手後再發射。"
             return
         }
-        let digits = cannonDistanceText.filter { $0.isNumber || $0 == "." }
-        guard let distance = Double(digits), distance > 0 else {
-            alertText = "請輸入與目標的距離（公尺），例如 2032762。"
+        guard let distance = cannonDistanceValue else {
+            alertText = "請先輸入與目標的距離（公尺），例如 2032762，再按確定。"
+            cannonStep = 0
             return
         }
         let target = destinationCoordinate(from: sim, bearingDegrees: cannonBearing, distanceMeters: distance)
@@ -476,7 +546,11 @@ struct HomeView: View {
     private var cannonAimSheet: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Text("在地圖上拖拉畫線決定方向（線長不管，只取方向），或用下方方位盤微調角度。藍點是目前模擬定位。")
+                Text("點一下設定初始點（對準藍點），再拖拉畫線到目標方向（線長不管，只取方向）；初始點之後仍可拖移微調，也可用下方方位盤調整角度。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                cannonAimSummary
+                Text("初始點只是方向參考，實際發射起點仍是目前模擬定位。")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 cannonMap
@@ -499,14 +573,7 @@ struct HomeView: View {
                         syncCannonAimFromBearing()
                     } label: { Image(systemName: "plus.circle.fill").font(.title3) }
                 }
-                HStack(spacing: 8) {
-                    TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
-                        .keyboardType(.numberPad)
-                        .padding(.horizontal, 12).padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.background))
-                    Text("公尺").foregroundStyle(.secondary)
-                }
-                ShibaPrimaryButton(title: "💥 發射") {
+                ShibaPrimaryButton(title: "💥 發射（\(cannonDistanceSummary) 公尺・\(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°）") {
                     fireCannon()
                 }
                 Spacer(minLength: 0)
@@ -534,12 +601,14 @@ struct HomeView: View {
                 if let sim = session.simulated {
                     Annotation("", coordinate: sim) {
                         ZStack {
-                            Circle().fill(ShibaTheme.blue).frame(width: 22, height: 22)
+                            Circle().fill(ShibaTheme.blue.opacity(0.45)).frame(width: 22, height: 22)
                             Circle().stroke(.white, lineWidth: 3).frame(width: 22, height: 22)
                         }
                     }
+                }
+                if let start = cannonMapStart {
                     if let aim = cannonAim {
-                        MapPolyline(coordinates: [sim, aim])
+                        MapPolyline(coordinates: [start, aim])
                             .stroke(ShibaTheme.red, lineWidth: 4)
                         Annotation("", coordinate: aim) {
                             Image(systemName: "scope")
@@ -547,14 +616,56 @@ struct HomeView: View {
                                 .foregroundStyle(ShibaTheme.red)
                         }
                     }
+                    Annotation("", coordinate: start) {
+                        ZStack {
+                            Circle().fill(ShibaTheme.blue).frame(width: 24, height: 24)
+                            Circle().stroke(.white, lineWidth: 3).frame(width: 24, height: 24)
+                            Circle().fill(.white).frame(width: 6, height: 6)
+                        }
+                    }
                 }
             }
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                guard let sim = session.simulated,
-                      let coord = proxy.convert(value.location, from: .local) else { return }
-                cannonAim = coord
-                cannonBearing = bearingDegrees(from: sim, to: coord)
-            })
+            .overlay(alignment: .top) {
+                if !cannonMapStartSet {
+                    Text("點一下設定初始點（對準藍點），再拖拉畫線到目標")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Capsule().fill(ShibaTheme.navy.opacity(0.85)))
+                        .padding(.top, 10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard let coord = proxy.convert(value.location, from: .local) else { return }
+                    if !cannonMapStartSet {
+                        // 第一次觸摸：設定初始點（可拖放對準藍點），放開後才進入畫線。
+                        cannonMapStart = coord
+                        return
+                    }
+                    if cannonMapDragMode == 0, let start = cannonMapStart,
+                       let startPx = proxy.convert(start, to: .local) {
+                        let dx = value.startLocation.x - startPx.x
+                        let dy = value.startLocation.y - startPx.y
+                        cannonMapDragMode = (dx * dx + dy * dy < 44 * 44) ? 1 : 2
+                    }
+                    if cannonMapDragMode == 1 {
+                        cannonMapStart = coord
+                    } else {
+                        cannonAim = coord
+                    }
+                    if let start = cannonMapStart, let aim = cannonAim {
+                        cannonBearing = bearingDegrees(from: start, to: aim)
+                    }
+                }
+                .onEnded { _ in
+                    if !cannonMapStartSet, cannonMapStart != nil {
+                        cannonMapStartSet = true
+                        syncCannonAimFromBearing()
+                    }
+                    cannonMapDragMode = 0
+                }
+            )
         }
     }
 
@@ -565,9 +676,10 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
-                    Text("在遊戲地圖讓藍點與目標同框截圖，匯入後把藍色起點拖到截圖中的藍點位置，再從起點往目標拖拉畫線（線長不管、只取方向）。截圖只在本機預覽，不會上傳。")
+                    Text("在遊戲地圖讓藍點與目標同框截圖，匯入後點一下設定初始點（對準藍點，藍點不一定在畫面中央），再拖拉畫線到目標（線長不管、只取方向）；初始點之後仍可拖移微調。截圖只在本機預覽，不會上傳。")
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    cannonAimSummary
                     screenshotPreview
                         .frame(height: 430)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -632,14 +744,7 @@ struct HomeView: View {
                     Text("遊戲地圖若有旋轉（不是正北朝上），調整北向偏移，讓預覽右上角指南針與遊戲地圖的北向一致；實際方位＝畫面角度＋偏移，偏移會記住。")
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 8) {
-                        TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
-                            .keyboardType(.numberPad)
-                            .padding(.horizontal, 12).padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.card))
-                        Text("公尺").foregroundStyle(.secondary)
-                    }
-                    ShibaPrimaryButton(title: "💥 發射") {
+                    ShibaPrimaryButton(title: "💥 發射（\(cannonDistanceSummary) 公尺・\(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°）") {
                         fireCannon()
                     }
                 }
@@ -682,7 +787,7 @@ struct HomeView: View {
                         .resizable()
                         .frame(width: rect.width, height: rect.height)
                         .position(x: rect.midX, y: rect.midY)
-                    if let shotEnd {
+                    if let shotStart, let shotEnd {
                         Path { path in
                             path.move(to: shotPoint(shotStart, in: rect))
                             path.addLine(to: shotPoint(shotEnd, in: rect))
@@ -693,12 +798,23 @@ struct HomeView: View {
                             .foregroundStyle(ShibaTheme.red)
                             .position(shotPoint(shotEnd, in: rect))
                     }
-                    ZStack {
-                        Circle().fill(ShibaTheme.blue).frame(width: 24, height: 24)
-                        Circle().stroke(.white, lineWidth: 3).frame(width: 24, height: 24)
-                        Circle().fill(.white).frame(width: 6, height: 6)
+                    if let shotStart {
+                        ZStack {
+                            Circle().fill(ShibaTheme.blue).frame(width: 24, height: 24)
+                            Circle().stroke(.white, lineWidth: 3).frame(width: 24, height: 24)
+                            Circle().fill(.white).frame(width: 6, height: 6)
+                        }
+                        .position(shotPoint(shotStart, in: rect))
                     }
-                    .position(shotPoint(shotStart, in: rect))
+                    if !shotStartSet {
+                        Text("點一下設定初始點（對準藍點），再拖拉畫線到目標")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Capsule().fill(ShibaTheme.navy.opacity(0.85)))
+                            .position(x: geo.size.width / 2, y: 24)
+                            .allowsHitTesting(false)
+                    }
                     // 小指南針：北向箭頭（偏移為正時北在畫面左偏，與實際方位＝畫面角度＋偏移一致）
                     VStack(spacing: 1) {
                         Image(systemName: "location.north.fill")
@@ -728,16 +844,21 @@ struct HomeView: View {
                 .onChanged { value in
                     guard let image = screenshotImage else { return }
                     let rect = fittedRect(imageSize: image.size, in: geo.size)
-                    if shotDragMode == 0 {
+                    let normalized = CGPoint(
+                        x: min(1, max(0, (value.location.x - rect.minX) / rect.width)),
+                        y: min(1, max(0, (value.location.y - rect.minY) / rect.height))
+                    )
+                    if !shotStartSet {
+                        // 第一次觸摸：設定初始點（點選/拖放對準藍點），放開後才進入畫線。
+                        shotStart = normalized
+                        return
+                    }
+                    if shotDragMode == 0, let shotStart {
                         let startPx = shotPoint(shotStart, in: rect)
                         let dx = value.startLocation.x - startPx.x
                         let dy = value.startLocation.y - startPx.y
                         shotDragMode = (dx * dx + dy * dy < 44 * 44) ? 1 : 2
                     }
-                    let normalized = CGPoint(
-                        x: min(1, max(0, (value.location.x - rect.minX) / rect.width)),
-                        y: min(1, max(0, (value.location.y - rect.minY) / rect.height))
-                    )
                     if shotDragMode == 1 {
                         shotStart = normalized
                     } else {
@@ -745,7 +866,12 @@ struct HomeView: View {
                     }
                     updateShotBearing(rect: rect)
                 }
-                .onEnded { _ in shotDragMode = 0 }
+                .onEnded { _ in
+                    if !shotStartSet, shotStart != nil {
+                        shotStartSet = true
+                    }
+                    shotDragMode = 0
+                }
             )
         }
     }
@@ -767,7 +893,7 @@ struct HomeView: View {
     }
 
     private func updateShotBearing(rect: CGRect) {
-        guard let shotEnd else { return }
+        guard let shotStart, let shotEnd else { return }
         let dx = (shotEnd.x - shotStart.x) * rect.width
         let dy = (shotEnd.y - shotStart.y) * rect.height
         guard dx != 0 || dy != 0 else { return }
@@ -787,7 +913,8 @@ struct HomeView: View {
 
     private func setScreenshot(_ image: UIImage) {
         screenshotImage = image
-        shotStart = CGPoint(x: 0.5, y: 0.5)
+        shotStart = nil
+        shotStartSet = false
         shotEnd = nil
         shotScreenBearing = nil
         shotMessage = nil
@@ -804,7 +931,8 @@ struct HomeView: View {
     private func clearScreenshot() {
         screenshotImage = nil
         screenshotItem = nil
-        shotStart = CGPoint(x: 0.5, y: 0.5)
+        shotStart = nil
+        shotStartSet = false
         shotEnd = nil
         shotScreenBearing = nil
         shotMessage = nil
@@ -905,7 +1033,10 @@ struct HomeView: View {
             return
         }
         guard !isSearchingPlace else { return }
+        placeQuery = query
+        placeResults = []
         isSearchingPlace = true
+        showPlaceResults = true
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
         request.region = MKCoordinateRegion(
@@ -916,17 +1047,13 @@ struct HomeView: View {
                 isSearchingPlace = false
                 _ = error
                 let items = response?.mapItems ?? []
-                if items.isEmpty {
-                    alertText = "找不到「\(query)」，請換個地名或輸入座標。"
-                    return
-                }
                 placeResults = items.prefix(20).map { item in
                     PlaceResult(
                         name: item.name ?? query,
                         detail: item.placemark.title ?? "",
                         coordinate: item.placemark.coordinate)
                 }
-                showPlaceResults = true
+                // 清單已先開啟顯示「搜尋中…」；無結果時清單內顯示找不到提示，不再空白。
             }
         }
     }
@@ -947,6 +1074,48 @@ struct HomeView: View {
 
     private var placeResultsSheet: some View {
         NavigationStack {
+            Group {
+                if isSearchingPlace {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("搜尋中…")
+                            .font(.headline).foregroundStyle(ShibaTheme.navy)
+                        Text("正在搜尋「\(placeQuery)」，請稍等幾秒。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ShibaTheme.background)
+                } else if placeResults.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.largeTitle).foregroundStyle(.secondary)
+                        Text("找不到「\(placeQuery)」，換個名稱試試")
+                            .font(.headline).foregroundStyle(ShibaTheme.navy)
+                            .multilineTextAlignment(.center)
+                        Text("可試城市、鄉鎮、國家或景點名稱，或直接輸入座標。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ShibaTheme.background)
+                } else {
+                    placeResultsList
+                }
+            }
+            .navigationTitle("搜尋結果（點選移動地圖）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showPlaceResults = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var placeResultsList: some View {
             List(placeResults) { place in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -969,15 +1138,6 @@ struct HomeView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { selectPlace(place, fly: false) }
             }
-            .navigationTitle("搜尋結果（點選移動地圖）")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showPlaceResults = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 
     private func saveFootprint() {
