@@ -11,6 +11,10 @@ final class HealthManager: ObservableObject {
     @Published var authorized = false
     @Published var statusText = ""
     @Published var lastError: String?
+    /// 健康授權／entitlement 不可用時的降級提示：步數停用，定位等其他功能不受影響。
+    @Published private(set) var healthUnavailableReason: String?
+    /// 步數 Live Activity 不可用時的降級提示，寫入照常。
+    @Published private(set) var liveActivityNotice: String?
     /// 本次寫入工作階段已寫入步數（首頁橫幅／動態島顯示用）。
     @Published private(set) var sessionWritten: Int = 0
     /// 本次寫入的目標步數（0 = 無目標）。
@@ -42,15 +46,18 @@ final class HealthManager: ObservableObject {
     func refreshAuthorization() {
         guard isAvailable else {
             authorized = false
-            statusText = "此裝置不支援 Apple 健康。"
+            healthUnavailableReason = "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
+            statusText = healthUnavailableReason ?? ""
             return
         }
         authorized = store.authorizationStatus(for: stepType) == .sharingAuthorized
+        if authorized { healthUnavailableReason = nil }
     }
 
     func requestAuthorization() {
         guard isAvailable else {
-            lastError = "此裝置不支援 Apple 健康。"
+            healthUnavailableReason = "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
+            statusText = healthUnavailableReason ?? ""
             return
         }
         store.requestAuthorization(toShare: [stepType], read: [stepType]) { [weak self] success, error in
@@ -58,12 +65,16 @@ final class HealthManager: ObservableObject {
                 guard let self else { return }
                 self.refreshAuthorization()
                 if success {
+                    self.healthUnavailableReason = nil
                     self.refreshTodaySteps()
                     if !self.authorized {
                         self.statusText = "尚未授權寫入步數，請到「設定 › 健康 › 資料取用與裝置 › ShiBaGPS」開啟步數權限。"
                     }
-                } else if let error {
-                    self.lastError = "授權失敗：\(error.localizedDescription)"
+                } else {
+                    // entitlement 缺失／簽名未含健康權限等：降級停用步數，不閃退。
+                    self.authorized = false
+                    self.healthUnavailableReason = "健康授權不可用（可能簽名未含 HealthKit entitlement），步數功能已停用，定位與路線不受影響。請用 Sideloadly／SideStore 重新簽名安裝後再試。\(error.map { "（\($0.localizedDescription)）" } ?? "")"
+                    self.statusText = self.healthUnavailableReason ?? ""
                 }
             }
         }
@@ -75,10 +86,15 @@ final class HealthManager: ObservableObject {
         let start = Calendar.current.startOfDay(for: Date())
         let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
         let query = HKStatisticsQuery(quantityType: stepType, quantitySamplePredicate: predicate,
-                                      options: .cumulativeSum) { [weak self] _, result, _ in
+                                      options: .cumulativeSum) { [weak self] _, result, error in
             let value = result?.sumQuantity()?.doubleValue(for: .count()) ?? 0
             Task { @MainActor in
-                self?.todaySteps = Int(value.rounded())
+                guard let self else { return }
+                if let error {
+                    self.statusText = "讀取今日步數失敗（步數功能降級，定位不受影響）：\(error.localizedDescription)"
+                } else {
+                    self.todaySteps = Int(value.rounded())
+                }
             }
         }
         store.execute(query)
@@ -86,8 +102,8 @@ final class HealthManager: ObservableObject {
 
     /// 開始平滑切片寫入：每 20 秒寫一筆，步數依步頻 ±10% 擾動。
     func startWriting(cadence: Double, dailyCap: Int, target: Int) {
-        guard isAvailable else {
-            lastError = "此裝置不支援 Apple 健康。"
+        guard isAvailable, healthUnavailableReason == nil else {
+            statusText = healthUnavailableReason ?? "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
             return
         }
         refreshAuthorization()
@@ -136,15 +152,25 @@ final class HealthManager: ObservableObject {
     }
 
     private func startStepsActivity() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            liveActivityNotice = "動態島／即時動態未開啟或不可用，步數照常寫入（可到系統「設定 → ShiBaGPS → 即時動態」開啟）。"
+            return
+        }
         // 清掉舊的步數活動，避免重複。
         for activity in Activity<StepsActivityAttributes>.activities {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
-        stepsActivity = try? Activity.request(
-            attributes: StepsActivityAttributes(title: "步數寫入"),
-            content: ActivityContent(state: stepsActivityState(), staleDate: nil),
-            pushType: nil)
+        do {
+            stepsActivity = try Activity.request(
+                attributes: StepsActivityAttributes(title: "步數寫入"),
+                content: ActivityContent(state: stepsActivityState(), staleDate: nil),
+                pushType: nil)
+            liveActivityNotice = nil
+        } catch {
+            // 簽名／entitlement／擴充缺失時降級：只提示，不閃退、寫入照常。
+            stepsActivity = nil
+            liveActivityNotice = "動態島不可用（可能簽名、entitlement 或擴充問題），步數照常寫入，不受影響。"
+        }
     }
 
     private func updateStepsActivity() {
@@ -161,6 +187,10 @@ final class HealthManager: ObservableObject {
 
     func quickAdd(_ steps: Int) {
         guard steps > 0 else { return }
+        guard isAvailable, healthUnavailableReason == nil else {
+            statusText = healthUnavailableReason ?? "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
+            return
+        }
         refreshAuthorization()
         guard authorized else {
             requestAuthorization()
@@ -188,7 +218,8 @@ final class HealthManager: ObservableObject {
                     self.todaySteps += steps
                     self.refreshTodaySteps()
                 } else if let error {
-                    self.lastError = "步數寫入失敗：\(error.localizedDescription)"
+                    self.healthUnavailableReason = "步數寫入失敗，步數功能已停用（定位與路線不受影響）：\(error.localizedDescription)"
+                    self.statusText = self.healthUnavailableReason ?? ""
                     self.stopWriting()
                 }
             }
@@ -233,14 +264,23 @@ struct StepsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     headerCard
-                    if !health.isAvailable {
-                        infoCard("此裝置不支援 Apple 健康，步數功能無法使用。")
+                    if let reason = health.healthUnavailableReason {
+                        infoCard(reason)
+                    } else if !health.isAvailable {
+                        infoCard("此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。")
                     } else if !health.authorized {
                         authCard
                     }
+                    if let notice = health.liveActivityNotice {
+                        infoCard(notice)
+                    }
                     cadenceCard
                     controlCard
+                        .disabled(health.healthUnavailableReason != nil)
+                        .opacity(health.healthUnavailableReason != nil ? 0.5 : 1)
                     quickAddCard
+                        .disabled(health.healthUnavailableReason != nil)
+                        .opacity(health.healthUnavailableReason != nil ? 0.5 : 1)
                     if let warningText {
                         infoCard(warningText)
                     }

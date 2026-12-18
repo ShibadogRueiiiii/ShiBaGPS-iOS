@@ -89,6 +89,12 @@ final class SpoofSession: ObservableObject {
     @Published var speedKmh: Double = 18
     /// 通道握手狀態；成功後連線保持暖機，瞬移／路線直接沿用。
     @Published var handshakeState: HandshakeState = .idle
+    /// 隧道中斷提示（橫幅顯示）：自動重試中或重試用盡需手動處理時有值。
+    @Published private(set) var connectionNotice: String?
+    /// 是否正在有限次數自動重新握手（最多 3 次）。
+    @Published private(set) var isReconnecting = false
+    /// 自動重試用盡、連線已中斷，需用戶手動重新握手。
+    @Published private(set) var connectionDropped = false
 
     var channelWarmed: Bool {
         if case .success = handshakeState { return true }
@@ -102,6 +108,10 @@ final class SpoofSession: ObservableObject {
     private var healthTimer: Timer?
     private var joystickTimer: Timer?
     private var routeTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    /// 中斷時最新想套用的座標，重新握手成功後補套用（路線不跳回舊點）。
+    private var pendingCoordinate: CLLocationCoordinate2D?
+    private var dropNotified = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var joystickVector: CGVector = .zero
     private let locationKeeper = BackgroundKeepAlive()
@@ -126,6 +136,11 @@ final class SpoofSession: ObservableObject {
             return
         }
         pin = coordinate
+        if connectionDropped {
+            connectionDropped = false
+            connectionNotice = nil
+            dropNotified = false
+        }
         apply(coordinate, pairing: pairing, markRecent: true)
     }
 
@@ -155,6 +170,11 @@ final class SpoofSession: ObservableObject {
                 case .success(let ms):
                     self.handshakeState = .success(milliseconds: ms, channelIP: channelIP, at: Date())
                     self.lastError = nil
+                    if !self.isReconnecting {
+                        self.connectionDropped = false
+                        self.connectionNotice = nil
+                        self.dropNotified = false
+                    }
                     self.beginBackground()
                 case .failure(let error):
                     self.handshakeState = .failure(
@@ -176,6 +196,7 @@ final class SpoofSession: ObservableObject {
         lines.append("② 確認迴圈隧道已連線（LocalDevVPN／Clash Mi Loopback），Tunnel IP 有顯示。")
         lines.append("③ 重新在本機配對：先「移除配對檔」，再「在本機配對」重新產生憑證。")
         lines.append("④ 確認 iPhone「設定 → 隱私權與安全性 → 開發者模式」已開啟。")
+        lines.append("⑤ 若同時用 SideStore：先關閉 SideStore 的 VPN（不要開它的 WireGuard／StosVPN），只留 Clash Mi Loopback 或 LocalDevVPN 這一條迴圈隧道，並關閉 SideStore 背景自動續簽／按需 VPN，再重新握手；仍失敗請移除配對檔重新配對。")
         return lines.joined(separator: "\n")
     }
 
@@ -193,6 +214,13 @@ final class SpoofSession: ObservableObject {
     func stop(pairing: PairingStore) {
         routeTask?.cancel()
         routeTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnecting = false
+        connectionDropped = false
+        connectionNotice = nil
+        pendingCoordinate = nil
+        dropNotified = false
         stopJoystick()
         stopResend()
         stopHealth()
@@ -366,15 +394,135 @@ final class SpoofSession: ObservableObject {
     }
 
     /// 路線引擎專用：套用座標但不寫入最近紀錄。
-    func applyCoordinate(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
+    @discardableResult
+    func applyCoordinate(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore) -> Bool {
+        guard pairing.hasPairingFile else {
+            lastError = "尚未配對：請先到「設定」完成本機配對或匯入配對檔。"
+            return false
+        }
+        return apply(coordinate, pairing: pairing, markRecent: false)
+    }
+
+    /// 一鍵重新握手（中斷橫幅按鈕）：取消自動重試計時，立即握手並補套用最新座標。
+    func reconnectNow(pairing: PairingStore) {
         guard pairing.hasPairingFile else {
             lastError = "尚未配對：請先到「設定」完成本機配對或匯入配對檔。"
             return
         }
-        apply(coordinate, pairing: pairing, markRecent: false)
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        connectionDropped = false
+        dropNotified = false
+        isReconnecting = true
+        status = .reconnecting
+        connectionNotice = "正在重新握手…請確認迴圈隧道（Clash Mi Loopback／LocalDevVPN）已連線，且 SideStore 的 VPN／背景自動續簽已關閉。"
+        let target = pendingCoordinate ?? simulated ?? pin
+        let pairingPath = pairing.pairingPath
+        let channelIP = TunnelConfig.targetIP
+        Task.detached(priority: .userInitiated) {
+            let result = LocationEngine.handshake(pairingPath: pairingPath, deviceIP: channelIP)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isReconnecting = false
+                switch result {
+                case .success(let ms):
+                    self.handshakeState = .success(milliseconds: ms, channelIP: channelIP, at: Date())
+                    self.connectionNotice = nil
+                    self.lastError = nil
+                    if let target {
+                        self.pendingCoordinate = nil
+                        self.apply(target, pairing: pairing, markRecent: false)
+                    } else {
+                        self.status = .idle
+                    }
+                case .failure(let error):
+                    self.handshakeState = .failure(
+                        title: Self.handshakeFailureTitle(error),
+                        advice: Self.handshakeFailureAdvice(error))
+                    self.status = .dropped(error.localizedDescription)
+                    self.connectionDropped = true
+                    self.connectionNotice = Self.droppedNotice(error)
+                    self.stopResend()
+                    self.stopHealth()
+                }
+            }
+        }
     }
 
-    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
+    /// 關閉中斷橫幅（連線狀態不變，仍可到設定頁重新握手）。
+    func dismissConnectionNotice() {
+        if !isReconnecting { connectionNotice = nil }
+    }
+
+    private static func droppedNotice(_ error: LocationEngineError) -> String {
+        "隧道連線中斷，自動重新握手 3 次仍失敗，已停止重試避免耗電。常見原因：迴圈隧道被切換／關閉，或 SideStore 背景自動續簽、按需 VPN 把隧道踢掉。請確認只開一條迴圈隧道（Clash Mi Loopback 或 LocalDevVPN，不要另外開 SideStore 的 WireGuard／StosVPN），關閉 SideStore 背景自動續簽後，按「一鍵重新握手」。原始錯誤：\(error.localizedDescription)"
+    }
+
+    /// 有限次數自動重新握手：最多 3 次，間隔 2／5／10 秒；用盡就停下提示手動處理。
+    private func scheduleReconnect(pairing: PairingStore, error: LocationEngineError) {
+        guard reconnectTask == nil, !connectionDropped else { return }
+        isReconnecting = true
+        status = .reconnecting
+        if !dropNotified {
+            dropNotified = true
+            postDropNotification("隧道連線中斷，正在自動重新握手（最多 3 次）。")
+        }
+        reconnectTask = Task { [weak self] in
+            let delays: [UInt64] = [2, 5, 10]
+            var lastError = error
+            for (index, delay) in delays.enumerated() {
+                guard let self, !Task.isCancelled else { return }
+                self.connectionNotice = "隧道連線中斷（可能被 SideStore 背景續簽或 VPN 切換踢掉），\(delay) 秒後自動重新握手（第 \(index + 1)/3 次）…路線已暫停等待。"
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                self.connectionNotice = "正在自動重新握手（第 \(index + 1)/3 次）…"
+                let pairingPath = pairing.pairingPath
+                let channelIP = TunnelConfig.targetIP
+                let result = await Task.detached(priority: .userInitiated) {
+                    LocationEngine.handshake(pairingPath: pairingPath, deviceIP: channelIP)
+                }.value
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .success(let ms):
+                    self.handshakeState = .success(milliseconds: ms, channelIP: channelIP, at: Date())
+                    self.reconnectTask = nil
+                    self.isReconnecting = false
+                    self.connectionNotice = nil
+                    self.dropNotified = false
+                    self.lastError = nil
+                    if let target = self.pendingCoordinate ?? self.simulated {
+                        self.pendingCoordinate = nil
+                        self.apply(target, pairing: pairing, markRecent: false)
+                    } else {
+                        self.status = .idle
+                    }
+                    return
+                case .failure(let handshakeError):
+                    lastError = handshakeError
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.reconnectTask = nil
+            self.isReconnecting = false
+            self.connectionDropped = true
+            self.status = .dropped(lastError.localizedDescription)
+            self.handshakeState = .failure(
+                title: Self.handshakeFailureTitle(lastError),
+                advice: Self.handshakeFailureAdvice(lastError))
+            self.connectionNotice = Self.droppedNotice(lastError)
+            self.stopResend()
+            self.stopHealth()
+            self.postDropNotification("自動重新握手 3 次仍失敗，已停止。請檢查隧道後手動重新握手。")
+        }
+    }
+
+    @discardableResult
+    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) -> Bool {
+        // 重試中／已中斷：只記最新座標，不再反覆打隧道、不重複跳錯誤視窗。
+        if isReconnecting || connectionDropped {
+            pendingCoordinate = coordinate
+            return false
+        }
         if status == .idle || status.isDropped {
             status = .connecting
         }
@@ -399,14 +547,17 @@ final class SpoofSession: ObservableObject {
             if markRecent {
                 pushRecent(coordinate)
             }
+            return true
         case .failure(let error):
-            lastError = error.localizedDescription
             if simulated != nil {
-                status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
+                // 運行中中斷：橫幅提示＋有限次數自動重新握手，不跳重複彈窗。
+                pendingCoordinate = coordinate
+                scheduleReconnect(pairing: pairing, error: error)
             } else {
+                lastError = error.localizedDescription
                 status = .idle
             }
+            return false
         }
     }
 
@@ -427,13 +578,18 @@ final class SpoofSession: ObservableObject {
         resendTimer?.invalidate()
         resendTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                _ = LocationEngine.set(
+                guard let self, let sim = self.simulated,
+                      !self.isReconnecting, !self.connectionDropped else { return }
+                let result = LocationEngine.set(
                     latitude: sim.latitude,
                     longitude: sim.longitude,
                     pairingPath: pairing.pairingPath,
                     deviceIP: TunnelConfig.targetIP
                 )
+                if case .failure(let error) = result {
+                    self.pendingCoordinate = sim
+                    self.scheduleReconnect(pairing: pairing, error: error)
+                }
             }
         }
     }
@@ -447,13 +603,11 @@ final class SpoofSession: ObservableObject {
         healthTimer?.invalidate()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                if case .dropped = self.status {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
-                } else if !LocationEngine.isSessionActive, self.isSpoofing {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
+                guard let self, let sim = self.simulated,
+                      !self.isReconnecting, !self.connectionDropped else { return }
+                if !LocationEngine.isSessionActive, self.isSpoofing {
+                    self.pendingCoordinate = sim
+                    self.scheduleReconnect(pairing: pairing, error: .tunnelCreate)
                 }
             }
         }

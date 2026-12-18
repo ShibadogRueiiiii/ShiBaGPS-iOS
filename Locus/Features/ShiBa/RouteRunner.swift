@@ -60,6 +60,8 @@ final class RouteRunner: ObservableObject {
     @Published private(set) var totalLaps = 1   // 0 = 無限
     @Published private(set) var statusText = ""
     @Published private(set) var estimatedFinish: Date?
+    /// Live Activity 不可用（未授權／簽名或擴充問題）時的降級提示，路線照常運行。
+    @Published private(set) var liveActivityNotice: String?
 
     private var task: Task<Void, Never>?
     private var activity: Activity<RouteActivityAttributes>?
@@ -154,12 +156,45 @@ final class RouteRunner: ObservableObject {
     }
 
     private func startLiveActivity() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            liveActivityNotice = "動態島／即時動態未開啟或不可用，路線照常運行（可到系統「設定 → ShiBaGPS → 即時動態」開啟）。"
+            return
+        }
         let attributes = RouteActivityAttributes(routeName: routeName)
-        activity = try? Activity.request(
-            attributes: attributes,
-            content: ActivityContent(state: activityState(), staleDate: nil),
-            pushType: nil)
+        do {
+            activity = try Activity.request(
+                attributes: attributes,
+                content: ActivityContent(state: activityState(), staleDate: nil),
+                pushType: nil)
+            liveActivityNotice = nil
+        } catch {
+            // 簽名／entitlement／擴充缺失時降級：只提示，不閃退、路線照常。
+            activity = nil
+            liveActivityNotice = "動態島不可用（可能簽名、entitlement 或擴充問題），路線照常運行，不受影響。"
+        }
+    }
+
+    /// 隧道中斷時暫停等待有限次數自動重新握手；重試用盡則停止路線並提示手動處理。
+    private func waitForConnection() async -> Bool {
+        guard let session else { return true }
+        var waited = false
+        while session.isReconnecting, !Task.isCancelled {
+            waited = true
+            statusText = "隧道中斷，自動重新握手中…"
+            updateLiveActivity()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        if Task.isCancelled { return false }
+        if session.connectionDropped {
+            stop()
+            statusText = "隧道中斷且自動重試失敗，路線已停止。請檢查隧道後按「一鍵重新握手」，再重新執行路線。"
+            return false
+        }
+        if waited, isRunning, !isPaused {
+            statusText = "執行中"
+            updateLiveActivity()
+        }
+        return true
     }
 
     private func updateLiveActivity() {
@@ -302,6 +337,7 @@ final class RouteRunner: ObservableObject {
         while elapsed < seconds, !Task.isCancelled {
             await waitWhilePaused()
             if Task.isCancelled { return }
+            if await !waitForConnection() { return }
             let slice = min(0.5, seconds - elapsed)
             try? await Task.sleep(nanoseconds: UInt64(slice * 1_000_000_000))
             elapsed += slice
@@ -331,6 +367,7 @@ final class RouteRunner: ObservableObject {
         while !Task.isCancelled {
             await waitWhilePaused()
             if Task.isCancelled { return }
+            if await !waitForConnection() { return }
             let remaining = distanceMeters(current, target)
             if remaining < 0.5 {
                 session.applyCoordinate(target, pairing: pairing)
@@ -351,6 +388,7 @@ final class RouteRunner: ObservableObject {
         var remaining = seconds
         while remaining > 0, !Task.isCancelled {
             await waitWhilePaused()
+            if await !waitForConnection() { return }
             let slice = min(0.25, remaining)
             try? await Task.sleep(nanoseconds: UInt64(slice * 1_000_000_000))
             remaining -= slice

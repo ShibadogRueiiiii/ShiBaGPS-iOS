@@ -72,6 +72,9 @@ struct HomeView: View {
             crosshair
             VStack(spacing: 8) {
                 topBar
+                if let notice = session.connectionNotice {
+                    connectionBanner(notice)
+                }
                 if health.isWriting {
                     stepsBanner
                 }
@@ -248,7 +251,48 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
+    /// 隧道中斷橫幅：顯示原因／重試狀態＋一鍵重新握手。
+    private func connectionBanner(_ notice: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(session.isReconnecting ? "隧道連線中斷，自動重新握手中" : "隧道連線中斷",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(ShibaTheme.red)
+            Text(notice)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button {
+                    session.reconnectNow(pairing: pairing)
+                } label: {
+                    HStack(spacing: 6) {
+                        if session.isReconnecting { ProgressView().tint(.white) }
+                        Text(session.isReconnecting ? "重新握手中…" : "一鍵重新握手")
+                            .font(.subheadline.bold())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Capsule().fill(session.isReconnecting ? ShibaTheme.navy.opacity(0.55) : ShibaTheme.blue))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(session.isReconnecting)
+                if !session.isReconnecting {
+                    Button("知道了") { session.dismissConnectionNotice() }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .shibaCard()
+    }
+
     private var statusLabel: String {
+        if session.isReconnecting { return "重新握手中…" }
+        if session.connectionDropped { return "連線中斷" }
         if !pairing.hasPairingFile { return "未配對" }
         if session.isSpoofing { return "虛擬定位中" }
         if session.channelWarmed { return "通道已握手" }
@@ -257,6 +301,8 @@ struct HomeView: View {
     }
 
     private var statusColor: Color {
+        if session.isReconnecting { return ShibaTheme.orange }
+        if session.connectionDropped { return ShibaTheme.red }
         if !pairing.hasPairingFile { return ShibaTheme.red }
         if session.isSpoofing || session.channelWarmed { return ShibaTheme.green }
         if LocalDevVPN.isConnected { return ShibaTheme.blue }
@@ -319,6 +365,11 @@ struct HomeView: View {
                 Text("\(runner.mode.title)・\(runner.statusText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let notice = runner.liveActivityNotice {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(ShibaTheme.orange)
+                }
             }
             Spacer()
             ShibaIconButton(systemImage: runner.isPaused ? "play.fill" : "pause.fill", size: 40) {
