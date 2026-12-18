@@ -24,3 +24,20 @@ struct RouteActivityAttributes: ActivityAttributes {
 
     var routeName: String
 }
+
+/// 步數寫入 Live Activity（動態島／鎖屏顯示已寫入／剩餘步數）。
+struct StepsActivityAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        var written: Int
+        var target: Int        // 0 = 無目標
+        var remaining: Int {
+            target > 0 ? max(0, target - written) : 0
+        }
+        var progressFraction: Double {
+            guard target > 0 else { return 0 }
+            return min(1, Double(written) / Double(target))
+        }
+    }
+
+    var title: String
+}

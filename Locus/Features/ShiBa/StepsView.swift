@@ -1,3 +1,4 @@
+import ActivityKit
 import Foundation
 import HealthKit
 import SwiftUI
@@ -10,6 +11,19 @@ final class HealthManager: ObservableObject {
     @Published var authorized = false
     @Published var statusText = ""
     @Published var lastError: String?
+    /// 本次寫入工作階段已寫入步數（首頁橫幅／動態島顯示用）。
+    @Published private(set) var sessionWritten: Int = 0
+    /// 本次寫入的目標步數（0 = 無目標）。
+    @Published private(set) var writingTarget: Int = 0
+
+    var remainingSteps: Int { max(0, writingTarget - sessionWritten) }
+    var stepsBannerText: String {
+        writingTarget > 0
+            ? "👣 已寫入\(sessionWritten)步／剩餘\(remainingSteps)步"
+            : "👣 已寫入\(sessionWritten)步"
+    }
+
+    private var stepsActivity: Activity<StepsActivityAttributes>?
 
     private let store = HKHealthStore()
     private var timer: Timer?
@@ -84,7 +98,10 @@ final class HealthManager: ObservableObject {
         }
         stopWriting()
         isWriting = true
+        sessionWritten = 0
+        writingTarget = target
         statusText = "寫入中：每 20 秒切片注入"
+        startStepsActivity()
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isWriting else { return }
@@ -109,6 +126,37 @@ final class HealthManager: ObservableObject {
         timer = nil
         if isWriting { statusText = "已停止寫入" }
         isWriting = false
+        endStepsActivity()
+    }
+
+    // MARK: - 步數 Live Activity（動態島／鎖屏）
+
+    private func stepsActivityState() -> StepsActivityAttributes.ContentState {
+        StepsActivityAttributes.ContentState(written: sessionWritten, target: writingTarget)
+    }
+
+    private func startStepsActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // 清掉舊的步數活動，避免重複。
+        for activity in Activity<StepsActivityAttributes>.activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        stepsActivity = try? Activity.request(
+            attributes: StepsActivityAttributes(title: "步數寫入"),
+            content: ActivityContent(state: stepsActivityState(), staleDate: nil),
+            pushType: nil)
+    }
+
+    private func updateStepsActivity() {
+        guard let stepsActivity else { return }
+        let content = ActivityContent(state: stepsActivityState(), staleDate: nil)
+        Task { await stepsActivity.update(content) }
+    }
+
+    private func endStepsActivity() {
+        guard let stepsActivity else { return }
+        self.stepsActivity = nil
+        Task { await stepsActivity.end(nil, dismissalPolicy: .immediate) }
     }
 
     func quickAdd(_ steps: Int) {
@@ -131,6 +179,10 @@ final class HealthManager: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if success {
+                    if self.isWriting {
+                        self.sessionWritten += steps
+                        self.updateStepsActivity()
+                    }
                     self.writtenToday += steps
                     self.saveWritten()
                     self.todaySteps += steps

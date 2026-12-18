@@ -122,43 +122,19 @@ struct SettingsTabView: View {
         }
     }
 
-    static let driveFolderID = "1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-"
-    static let driveFolderURL = "https://drive.google.com/drive/folders/1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-"
+    static let driveFolderID = UpdateChecker.driveFolderID
+    static let driveFolderURL = UpdateChecker.driveFolderURL
 
-    /// 讀雲端資料夾 embeddedfolderview，解析 ShiBaGPS-iOS-x.y.z.ipa 最高版本比對。
+    /// 手動檢查更新（開啟自動檢查在 RootView，邏輯共用 UpdateChecker）。
     private func checkForUpdate() {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         Task {
             defer { checkingUpdate = false }
             do {
-                let url = URL(string: "https://drive.google.com/embeddedfolderview?id=\(Self.driveFolderID)")!
-                var request = URLRequest(url: url)
-                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                let (data, _) = try await URLSession.shared.data(for: request)
-                guard let html = String(data: data, encoding: .utf8) else { throw URLError(.cannotDecodeContentData) }
-                let pattern = #"id="entry-([^"]+)"[\s\S]*?flip-entry-title">ShiBaGPS-iOS-([0-9]+\.[0-9]+\.[0-9]+)\.ipa<"#
-                let regex = try NSRegularExpression(pattern: pattern)
-                let range = NSRange(html.startIndex..., in: html)
-                var best: (version: [Int], text: String, fileID: String)?
-                for match in regex.matches(in: html, range: range) {
-                    guard let idRange = Range(match.range(at: 1), in: html),
-                          let verRange = Range(match.range(at: 2), in: html) else { continue }
-                    let text = String(html[verRange])
-                    let parts = text.split(separator: ".").compactMap { Int($0) }
-                    guard parts.count == 3 else { continue }
-                    if let current = best {
-                        if current.version.lexicographicallyPrecedes(parts) {
-                            best = (parts, text, String(html[idRange]))
-                        }
-                    } else {
-                        best = (parts, text, String(html[idRange]))
-                    }
-                }
-                guard let found = best else { throw URLError(.badServerResponse) }
-                let current = appVersion.split(separator: ".").compactMap { Int($0) }
-                if current.lexicographicallyPrecedes(found.version) {
-                    updateInfo = (found.text, found.fileID)
+                let latest = try await UpdateChecker.fetchLatest()
+                if latest.isNewerThanCurrent {
+                    updateInfo = (latest.version, latest.fileID)
                     showUpdateAlert = true
                 } else {
                     alertText = "目前版本已達最新（\(appVersion)）。"

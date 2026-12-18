@@ -227,7 +227,8 @@ final class LibraryStore: ObservableObject {
     static let backupSettingKeys = [
         "shiba.speedKmh", "shiba.cadence", "shiba.dailyCap", "shiba.stepTarget",
         "shiba.sortMode", "shiba.flowerRadius", "shiba.flowerStartWait", "shiba.flowerEndWait",
-        "shiba.potFirstWait", "shiba.potWait", "shiba.cruiseLaps", "shiba.loopStyle",
+        "shiba.potFirstWait", "shiba.potWait", "shiba.potRadius", "shiba.cruiseLaps", "shiba.loopStyle",
+        "shiba.cannonDistance", "shiba.cannonBearing",
     ]
 
     func makeBackupData() -> Data? {
@@ -304,4 +305,36 @@ func offsetCoordinate(_ coordinate: CLLocationCoordinate2D, eastMeters: Double, 
 func distanceMeters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
     CLLocation(latitude: a.latitude, longitude: a.longitude)
         .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+}
+
+/// 測地線：由起點、方位角（度，0=北、順時針）與距離（公尺）算落點（柴狗炮台用）。
+func destinationCoordinate(from start: CLLocationCoordinate2D, bearingDegrees: Double, distanceMeters: Double) -> CLLocationCoordinate2D {
+    let earth = 6371008.8
+    let delta = distanceMeters / earth
+    let theta = bearingDegrees * .pi / 180
+    let phi1 = start.latitude * .pi / 180
+    let lambda1 = start.longitude * .pi / 180
+    let phi2 = asin(sin(phi1) * cos(delta) + cos(phi1) * sin(delta) * cos(theta))
+    let lambda2 = lambda1 + atan2(sin(theta) * sin(delta) * cos(phi1),
+                                  cos(delta) - sin(phi1) * sin(phi2))
+    var lon = lambda2 * 180 / .pi
+    lon = (lon + 540).truncatingRemainder(dividingBy: 360) - 180
+    return CLLocationCoordinate2D(latitude: phi2 * 180 / .pi, longitude: lon)
+}
+
+/// 兩點初始方位角（度，0=北、順時針，0..<360）。
+func bearingDegrees(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
+    let phi1 = a.latitude * .pi / 180
+    let phi2 = b.latitude * .pi / 180
+    let dLambda = (b.longitude - a.longitude) * .pi / 180
+    let y = sin(dLambda) * cos(phi2)
+    let x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+    let deg = atan2(y, x) * 180 / .pi
+    return (deg + 360).truncatingRemainder(dividingBy: 360)
+}
+
+func compassName(_ bearing: Double) -> String {
+    let names = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"]
+    let index = Int(((bearing + 22.5).truncatingRemainder(dividingBy: 360)) / 45)
+    return names[min(7, max(0, index))]
 }

@@ -8,10 +8,13 @@ struct HomeView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var runner: RouteRunner
+    @EnvironmentObject private var health: HealthManager
 
     @AppStorage("shiba.speedKmh") private var speedKmh: Double = 18
     @AppStorage("shiba.homePanel") private var panelRaw: String = "teleport"
     @AppStorage("shiba.coordinateText") private var coordinateText: String = ""
+    @AppStorage("shiba.cannonDistance") private var cannonDistanceText: String = ""
+    @AppStorage("shiba.cannonBearing") private var cannonBearing: Double = 0
 
     @State private var camera: MapCameraPosition = .region(MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 22.6273, longitude: 120.3014), // 高雄中央公園
@@ -26,6 +29,11 @@ struct HomeView: View {
     @State private var showExecuteSheet = false
     @State private var saveName = ""
     @State private var alertText: String?
+    @State private var showCannonAim = false
+    @State private var cannonAim: CLLocationCoordinate2D?
+    @State private var placeResults: [PlaceResult] = []
+    @State private var showPlaceResults = false
+    @State private var isSearchingPlace = false
 
     private var isRoutePanel: Bool { panelRaw == "route" }
 
@@ -43,6 +51,9 @@ struct HomeView: View {
             crosshair
             VStack(spacing: 8) {
                 topBar
+                if health.isWriting {
+                    stepsBanner
+                }
                 HStack(alignment: .top) {
                     Spacer()
                     rightRail
@@ -77,6 +88,8 @@ struct HomeView: View {
         }
         .onChange(of: speedKmh) { _, value in session.speedKmh = value }
         .sheet(isPresented: $showSpeedSheet) { speedSheet }
+        .sheet(isPresented: $showCannonAim) { cannonAimSheet }
+        .sheet(isPresented: $showPlaceResults) { placeResultsSheet }
         .sheet(isPresented: $showPointList) { pointListSheet }
         .sheet(isPresented: $showSaveSheet) { saveSheet }
         .sheet(isPresented: $showExecuteSheet) {
@@ -179,6 +192,17 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// 步數寫入中固定橫幅（沒開啟不顯示）。
+    private var stepsBanner: some View {
+        Text(health.stepsBannerText)
+            .font(.subheadline.bold())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(ShibaTheme.blue))
+            .shadow(color: ShibaTheme.navy.opacity(0.25), radius: 4, y: 2)
     }
 
     private var statusPill: some View {
@@ -293,12 +317,15 @@ struct HomeView: View {
             HStack(spacing: 0) {
                 panelTab(title: "瞬移", value: "teleport")
                 panelTab(title: "路線", value: "route")
+                panelTab(title: "💥 炮台", value: "cannon")
             }
             .padding(4)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.background))
 
             if isRoutePanel {
                 routePanel
+            } else if panelRaw == "cannon" {
+                cannonPanel
             } else {
                 teleportPanel
             }
@@ -326,8 +353,7 @@ struct HomeView: View {
     private var teleportPanel: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                TextField("輸入座標（例：25.033000, 121.565400）", text: $coordinateText)
-                    .keyboardType(.numbersAndPunctuation)
+                TextField("座標或地名（例：25.033, 121.565／101大樓）", text: $coordinateText)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 11)
@@ -337,8 +363,11 @@ struct HomeView: View {
                         coordinateText = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
                 }
+                ShibaIconButton(systemImage: "magnifyingglass", size: 42) {
+                    searchPlace()
+                }
             }
-            Text("留空直接起飛，將飛到地圖中央十字位置（\(formatCoordinate(centerCoordinate.latitude, centerCoordinate.longitude))）")
+            Text("可輸入座標或地名／景點（城市、鄉鎮、國家、101大樓、羅浮宮、自由女神），按放大鏡搜尋。留空直接起飛，將飛到地圖中央十字位置（\(formatCoordinate(centerCoordinate.latitude, centerCoordinate.longitude))）")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -351,6 +380,166 @@ struct HomeView: View {
                     fly()
                 }
             }
+        }
+    }
+
+
+    // MARK: - 💥 柴狗炮台（iOS 替代版）
+
+    private var cannonPanel: some View {
+        VStack(spacing: 10) {
+            Text("先在遊戲探險頁看與目標的距離，再回來輸入距離、瞄準方向發射。iOS 需切回 ShiBaGPS 操作，發射後切回遊戲，結果與安卓版相同。")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let sim = session.simulated {
+                Text("目前模擬定位：\(formatCoordinate(sim.latitude, sim.longitude))")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("目前還沒有模擬定位：請先瞬移或到設定頁完成通道握手。")
+                    .font(.caption).foregroundStyle(ShibaTheme.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 8) {
+                TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 12).padding(.vertical, 11)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.background))
+                Text("公尺").foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Text("方向 \(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(ShibaTheme.navy)
+                    .frame(width: 110, alignment: .leading)
+                Slider(value: $cannonBearing, in: 0...359, step: 1)
+                    .tint(ShibaTheme.blue)
+                    .onChange(of: cannonBearing) { _, _ in syncCannonAimFromBearing() }
+            }
+            HStack(spacing: 10) {
+                ShibaPrimaryButton(title: "瞄準方向", systemImage: "scope", color: ShibaTheme.orange) {
+                    syncCannonAimFromBearing()
+                    showCannonAim = true
+                }
+                .frame(width: 140)
+                ShibaPrimaryButton(title: "💥 發射") {
+                    fireCannon()
+                }
+            }
+        }
+    }
+
+    private func syncCannonAimFromBearing() {
+        guard let sim = session.simulated else { return }
+        cannonAim = destinationCoordinate(from: sim, bearingDegrees: cannonBearing, distanceMeters: 800)
+    }
+
+    private func fireCannon() {
+        guard let sim = session.simulated else {
+            alertText = "目前還沒有模擬定位：請先瞬移一次，或到設定頁完成通道握手後再發射。"
+            return
+        }
+        let digits = cannonDistanceText.filter { $0.isNumber || $0 == "." }
+        guard let distance = Double(digits), distance > 0 else {
+            alertText = "請輸入與目標的距離（公尺），例如 2032762。"
+            return
+        }
+        let target = destinationCoordinate(from: sim, bearingDegrees: cannonBearing, distanceMeters: distance)
+        runner.stop()
+        session.applyCoordinate(target, pairing: pairing)
+        showCannonAim = false
+        withAnimation {
+            camera = .region(MKCoordinateRegion(
+                center: target,
+                span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+            ))
+        }
+        if session.lastError == nil {
+            alertText = "💥 發射完成！方位角 \(Int(cannonBearing.rounded()))°（\(compassName(cannonBearing))）、距離 \(Int(distance)) 公尺，落點 \(formatCoordinate(target.latitude, target.longitude))。請切回遊戲確認。"
+        }
+    }
+
+    private var cannonAimSheet: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Text("在地圖上拖拉畫線決定方向（線長不管，只取方向），或用下方方位盤微調角度。藍點是目前模擬定位。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                cannonMap
+                    .frame(height: 340)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                HStack(spacing: 8) {
+                    Button {
+                        cannonBearing = (cannonBearing + 359).truncatingRemainder(dividingBy: 360)
+                        syncCannonAimFromBearing()
+                    } label: { Image(systemName: "minus.circle.fill").font(.title3) }
+                    VStack(spacing: 2) {
+                        Text("\(compassName(cannonBearing)) \(Int(cannonBearing.rounded()))°")
+                            .font(.headline).foregroundStyle(ShibaTheme.navy)
+                        Slider(value: $cannonBearing, in: 0...359, step: 1)
+                            .tint(ShibaTheme.blue)
+                            .onChange(of: cannonBearing) { _, _ in syncCannonAimFromBearing() }
+                    }
+                    Button {
+                        cannonBearing = (cannonBearing + 1).truncatingRemainder(dividingBy: 360)
+                        syncCannonAimFromBearing()
+                    } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                }
+                HStack(spacing: 8) {
+                    TextField("距離（公尺，例：2032762）", text: $cannonDistanceText)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 12).padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(ShibaTheme.background))
+                    Text("公尺").foregroundStyle(.secondary)
+                }
+                ShibaPrimaryButton(title: "💥 發射") {
+                    fireCannon()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .background(ShibaTheme.background.ignoresSafeArea())
+            .navigationTitle("💥 柴狗炮台瞄準")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showCannonAim = false }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var cannonMap: some View {
+        let origin = session.simulated ?? centerCoordinate
+        return MapReader { proxy in
+            Map(initialPosition: .region(MKCoordinateRegion(
+                center: origin,
+                span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+            )), interactionModes: []) {
+                if let sim = session.simulated {
+                    Annotation("", coordinate: sim) {
+                        ZStack {
+                            Circle().fill(ShibaTheme.blue).frame(width: 22, height: 22)
+                            Circle().stroke(.white, lineWidth: 3).frame(width: 22, height: 22)
+                        }
+                    }
+                    if let aim = cannonAim {
+                        MapPolyline(coordinates: [sim, aim])
+                            .stroke(ShibaTheme.red, lineWidth: 4)
+                        Annotation("", coordinate: aim) {
+                            Image(systemName: "scope")
+                                .font(.title2.bold())
+                                .foregroundStyle(ShibaTheme.red)
+                        }
+                    }
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                guard let sim = session.simulated,
+                      let coord = proxy.convert(value.location, from: .local) else { return }
+                cannonAim = coord
+                cannonBearing = bearingDegrees(from: sim, to: coord)
+            })
         }
     }
 
@@ -408,10 +597,11 @@ struct HomeView: View {
         let target: CLLocationCoordinate2D
         if trimmed.isEmpty {
             target = centerCoordinate
-        } else if let parsed = CoordinateParser.parseOne(trimmed) {
+        } else if let parsed = CoordinateParser.parseOne(trimmed), looksLikeCoordinate(trimmed) {
             target = parsed
         } else {
-            alertText = "座標格式不正確，請輸入「緯度, 經度」，例如 25.033000, 121.565400。"
+            // 不是座標就當地名／景點搜尋。
+            searchPlace()
             return
         }
         runner.stop()
@@ -424,11 +614,110 @@ struct HomeView: View {
         }
     }
 
+
+    // MARK: - 地名／景點搜尋
+
+    /// 判斷輸入是否為座標（兩個數字），地名含數字（如 101大樓）不誤判。
+    private func looksLikeCoordinate(_ text: String) -> Bool {
+        let pattern = #"^\s*-?\d{1,3}(?:\.\d+)?\s*[,，\s]\s*-?\d{1,3}(?:\.\d+)?\s*$"#
+        return text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private func searchPlace() {
+        let query = coordinateText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            alertText = "請先輸入地名或景點，如 101大樓、羅浮宮、自由女神。"
+            return
+        }
+        if looksLikeCoordinate(query), let parsed = CoordinateParser.parseOne(query) {
+            withAnimation {
+                camera = .region(MKCoordinateRegion(
+                    center: parsed,
+                    span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)))
+            }
+            return
+        }
+        guard !isSearchingPlace else { return }
+        isSearchingPlace = true
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.region = MKCoordinateRegion(
+            center: centerCoordinate,
+            span: MKCoordinateSpan(latitudeDelta: 60, longitudeDelta: 60))
+        MKLocalSearch(request: request).start { response, error in
+            Task { @MainActor in
+                isSearchingPlace = false
+                _ = error
+                let items = response?.mapItems ?? []
+                if items.isEmpty {
+                    alertText = "找不到「\(query)」，請換個地名或輸入座標。"
+                    return
+                }
+                placeResults = items.prefix(20).map { item in
+                    PlaceResult(
+                        name: item.name ?? query,
+                        detail: item.placemark.title ?? "",
+                        coordinate: item.placemark.coordinate)
+                }
+                showPlaceResults = true
+            }
+        }
+    }
+
+    private func selectPlace(_ place: PlaceResult, fly: Bool) {
+        showPlaceResults = false
+        coordinateText = formatCoordinate(place.coordinate.latitude, place.coordinate.longitude)
+        withAnimation {
+            camera = .region(MKCoordinateRegion(
+                center: place.coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)))
+        }
+        if fly {
+            runner.stop()
+            session.teleport(to: place.coordinate, pairing: pairing)
+        }
+    }
+
+    private var placeResultsSheet: some View {
+        NavigationStack {
+            List(placeResults) { place in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place.name).font(.subheadline.weight(.semibold))
+                            .foregroundStyle(ShibaTheme.navy)
+                        if !place.detail.isEmpty {
+                            Text(place.detail).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Text(formatCoordinate(place.coordinate.latitude, place.coordinate.longitude))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("起飛") { selectPlace(place, fly: true) }
+                        .font(.subheadline.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Capsule().fill(ShibaTheme.blue))
+                        .buttonStyle(.plain)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { selectPlace(place, fly: false) }
+            }
+            .navigationTitle("搜尋結果（點選移動地圖）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showPlaceResults = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
     private func saveFootprint() {
         let trimmed = coordinateText.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = trimmed.isEmpty ? centerCoordinate : CoordinateParser.parseOne(trimmed)
         guard let target else {
-            alertText = "座標格式不正確，無法存入腳印。"
+            alertText = "座標格式不正確，無法存入腳印。地名請先搜尋選定位置後再存入。"
             return
         }
         library.addFootprint(
@@ -589,4 +878,11 @@ struct SpeedPickerSheet: View {
             }
         }
     }
+}
+
+struct PlaceResult: Identifiable {
+    var id = UUID()
+    var name: String
+    var detail: String
+    var coordinate: CLLocationCoordinate2D
 }

@@ -21,6 +21,7 @@ struct ExecuteRouteSheet: View {
     @AppStorage("shiba.flowerEndWait") private var flowerEndWait: Double = 3
     @AppStorage("shiba.potFirstWait") private var potFirstWait: Double = 300
     @AppStorage("shiba.potWait") private var potWait: Double = 300
+    @AppStorage("shiba.potRadius") private var potRadius: Double = 10
 
     private var mode: ShibaRunMode { ShibaRunMode(rawValue: modeRaw) ?? .cruise }
 
@@ -145,6 +146,9 @@ struct ExecuteRouteSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 numberRow("首點停留時間（秒）", value: $potFirstWait, range: 0...3600)
                 numberRow("瞬移停等時間（秒）", value: $potWait, range: 0...3600)
+                numberRow("互動範圍（公尺）", value: $potRadius, range: 0...100)
+                Text("停留期間以座標為中心、互動範圍為半徑繞圈（時速用首頁速度設定），時間到瞬移下一點同樣繞。設 0 = 原地停留。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Label("請確認是否已經開啟逐步寫入步數、遊戲內腳印有無開啟。", systemImage: "bell.fill")
                     .font(.subheadline)
                     .foregroundStyle(ShibaTheme.orange)
@@ -194,6 +198,7 @@ struct ExecuteRouteSheet: View {
         params.flowerEndWait = flowerEndWait
         params.potFirstWait = potFirstWait
         params.potWait = potWait
+        params.potRadius = potRadius
         runner.start(name: routeName, points: points, params: params, session: session, pairing: pairing)
         onStarted?()
         dismiss()

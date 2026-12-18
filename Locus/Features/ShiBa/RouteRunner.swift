@@ -44,6 +44,7 @@ struct ShibaRunParams {
     var flowerEndWait: Double = 3
     var potFirstWait: Double = 300
     var potWait: Double = 300
+    var potRadius: Double = 10   // 掛盆互動範圍（公尺），0 = 原地停留
 }
 
 /// 路線執行引擎：巡航／繞圈種花／採果／掛盆，支援暫停、繼續、停止與進度顯示。
@@ -278,8 +279,38 @@ final class RouteRunner: ObservableObject {
             if Task.isCancelled { return }
             currentPoint = index + 1
             updateLiveActivity()
-            teleport(point)
-            await wait(seconds: index == 0 ? params.potFirstWait : params.potWait)
+            let stay = index == 0 ? params.potFirstWait : params.potWait
+            if params.potRadius > 0 {
+                // 互動範圍：瞬移到圓的 12 點鐘方向，停留期間以座標為中心繞圈。
+                teleport(offsetCoordinate(point, eastMeters: 0, northMeters: params.potRadius))
+                await circleWait(center: point, radius: params.potRadius, seconds: stay)
+            } else {
+                teleport(point)
+                await wait(seconds: stay)
+            }
+        }
+    }
+
+    /// 掛盆互動範圍繞圈：逆時針平滑圓形，角速度依用戶速度（speedMps）。
+    private func circleWait(center: CLLocationCoordinate2D, radius: Double, seconds: Double) async {
+        guard let session, let pairing else {
+            await wait(seconds: seconds)
+            return
+        }
+        var elapsed: Double = 0
+        var angle: Double = 0   // 0 = 12 點鐘方向
+        while elapsed < seconds, !Task.isCancelled {
+            await waitWhilePaused()
+            if Task.isCancelled { return }
+            let slice = min(0.5, seconds - elapsed)
+            try? await Task.sleep(nanoseconds: UInt64(slice * 1_000_000_000))
+            elapsed += slice
+            angle += (speedMps / max(1, radius)) * slice
+            let east = -sin(angle) * radius
+            let north = cos(angle) * radius
+            session.applyCoordinate(
+                offsetCoordinate(center, eastMeters: east, northMeters: north),
+                pairing: pairing)
         }
     }
 
