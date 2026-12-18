@@ -196,7 +196,7 @@ final class SpoofSession: ObservableObject {
         lines.append("② 確認迴圈隧道已連線（LocalDevVPN／Clash Mi Loopback），Tunnel IP 有顯示。")
         lines.append("③ 重新在本機配對：先「移除配對檔」，再「在本機配對」重新產生憑證。")
         lines.append("④ 確認 iPhone「設定 → 隱私權與安全性 → 開發者模式」已開啟。")
-        lines.append("⑤ 若同時用 SideStore：先關閉 SideStore 的 VPN（不要開它的 WireGuard／StosVPN），只留 Clash Mi Loopback 或 LocalDevVPN 這一條迴圈隧道，並關閉 SideStore 背景自動續簽／按需 VPN，再重新握手；仍失敗請移除配對檔重新配對。")
+        lines.append("⑤ 只留 Clash Mi Loopback 或 LocalDevVPN 這一條迴圈隧道，關閉其他 VPN，再重新握手；仍失敗請移除配對檔重新配對。")
         return lines.joined(separator: "\n")
     }
 
@@ -415,7 +415,7 @@ final class SpoofSession: ObservableObject {
         dropNotified = false
         isReconnecting = true
         status = .reconnecting
-        connectionNotice = "正在重新握手…請確認迴圈隧道（Clash Mi Loopback／LocalDevVPN）已連線，且 SideStore 的 VPN／背景自動續簽已關閉。"
+        connectionNotice = "正在重新握手…請確認迴圈隧道（Clash Mi Loopback／LocalDevVPN）已連線，且其他 VPN 已關閉。"
         let target = pendingCoordinate ?? simulated ?? pin
         let pairingPath = pairing.pairingPath
         let channelIP = TunnelConfig.targetIP
@@ -455,7 +455,7 @@ final class SpoofSession: ObservableObject {
     }
 
     private static func droppedNotice(_ error: LocationEngineError) -> String {
-        "隧道連線中斷，自動重新握手 3 次仍失敗，已停止重試避免耗電。常見原因：迴圈隧道被切換／關閉，或 SideStore 背景自動續簽、按需 VPN 把隧道踢掉。請確認只開一條迴圈隧道（Clash Mi Loopback 或 LocalDevVPN，不要另外開 SideStore 的 WireGuard／StosVPN），關閉 SideStore 背景自動續簽後，按「一鍵重新握手」。原始錯誤：\(error.localizedDescription)"
+        "隧道連線中斷，自動重新握手 3 次仍失敗，已停止重試避免耗電。常見原因：迴圈隧道被切換／關閉，或其他 VPN 把隧道踢掉。請確認只開一條迴圈隧道（Clash Mi Loopback 或 LocalDevVPN），關閉其他 VPN 後，按「一鍵重新握手」。原始錯誤：\(error.localizedDescription)"
     }
 
     /// 有限次數自動重新握手：最多 3 次，間隔 2／5／10 秒；用盡就停下提示手動處理。
@@ -472,7 +472,7 @@ final class SpoofSession: ObservableObject {
             var lastError = error
             for (index, delay) in delays.enumerated() {
                 guard let self, !Task.isCancelled else { return }
-                self.connectionNotice = "隧道連線中斷（可能被 SideStore 背景續簽或 VPN 切換踢掉），\(delay) 秒後自動重新握手（第 \(index + 1)/3 次）…路線已暫停等待。"
+                self.connectionNotice = "隧道連線中斷（可能被 VPN 切換踢掉），\(delay) 秒後自動重新握手（第 \(index + 1)/3 次）…路線已暫停等待。"
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
                 guard !Task.isCancelled else { return }
                 self.connectionNotice = "正在自動重新握手（第 \(index + 1)/3 次）…"

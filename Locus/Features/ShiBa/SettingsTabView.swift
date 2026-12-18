@@ -111,7 +111,7 @@ struct SettingsTabView: View {
                 }
                 Button("稍後再說", role: .cancel) {}
             } message: {
-                Text("ShiBaGPS iOS \(updateInfo?.version ?? "") 已發佈（目前版本 \(appVersion)）。下載 IPA 後，用 SideStore 在手機上覆蓋安裝，或用電腦 Sideloadly 重新簽名安裝，資料都會保留。")
+                Text("ShiBaGPS iOS \(updateInfo?.version ?? "") 已發佈（目前版本 \(appVersion)）。下載 IPA 後，用電腦 Sideloadly 覆蓋安裝重新簽名，資料都會保留。每 7 天內一定要連電腦重新簽名一次。")
             }
             .alert("檢查更新失敗", isPresented: $updateError) {
                 Button("開啟雲端資料夾") { openURL(Self.driveFolderURL) }

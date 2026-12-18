@@ -10,7 +10,7 @@ ShiBaGPS 的 iOS 版，介面與配置比照安卓版 ShiBaGPS。定位引擎基
 4. 上傳 Google 雲端公開資料夾 **ShiBaGPS-iOS**（https://drive.google.com/drive/folders/1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg- ）：
    `/opt/hatch/bin/hatch_gws_cli drive +upload ~/workspace/your_files/ShiBaGPS-iOS-<版本>.ipa --parent 1fc8QCCUuvIBTNVGDx5zzbHnM9m1fUmg-`
    檔名必須含版本號，App 內「檢查更新」靠檔名判斷最新版。
-5. 用戶第一次用電腦 Sideloadly 安裝並信任開發者；之後可用 SideStore 在手機上續簽與更新。
+5. 用戶用電腦 Sideloadly 安裝並信任開發者；每 7 天內一定要連電腦用 Sideloadly 重新簽名一次。
 
 ---
 

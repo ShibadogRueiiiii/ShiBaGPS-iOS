@@ -1,7 +1,7 @@
 import Foundation
 
 enum TunnelConfig {
-    /// LocalDevVPN / SideStore-style loopback tunnel endpoint.
+    /// LocalDevVPN / Clash Mi loopback tunnel endpoint.
     static let defaultIP = "10.7.0.1"
     static let defaultsKey = "locus.targetDeviceIP"
 
