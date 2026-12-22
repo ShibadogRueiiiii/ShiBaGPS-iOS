@@ -9,7 +9,7 @@ enum ShibaRunMode: String, CaseIterable, Identifiable {
         switch self {
         case .cruise: return "巡航"
         case .flower: return "繞圈種花"
-        case .fruit: return "採果"
+        case .fruit: return "跳點收果"
         case .pot: return "掛盆"
         }
     }
@@ -47,7 +47,7 @@ struct ShibaRunParams {
     var potRadius: Double = 10   // 掛盆互動範圍（公尺），0 = 原地停留
 }
 
-/// 路線執行引擎：巡航／繞圈種花／採果／掛盆，支援暫停、繼續、停止與進度顯示。
+/// 路線執行引擎：巡航／繞圈種花／跳點收果／掛盆，支援暫停、繼續、停止與進度顯示。
 @MainActor
 final class RouteRunner: ObservableObject {
     @Published private(set) var isRunning = false

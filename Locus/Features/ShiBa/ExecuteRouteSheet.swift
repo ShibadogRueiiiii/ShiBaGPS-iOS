@@ -1,7 +1,7 @@
 import CoreLocation
 import SwiftUI
 
-/// 執行模式選擇窗（巡航／繞圈種花／採果／掛盆），參數持久保存。
+/// 執行模式選擇窗（巡航／繞圈種花／跳點收果／掛盆），參數持久保存。
 struct ExecuteRouteSheet: View {
     var routeName: String
     var points: [CLLocationCoordinate2D]
