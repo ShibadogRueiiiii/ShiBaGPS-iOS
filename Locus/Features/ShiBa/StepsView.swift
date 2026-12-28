@@ -88,7 +88,7 @@ final class HealthManager: ObservableObject {
                     self.authorized = false
                     let detail = error.map { "錯誤 \(($0 as NSError).domain) \(($0 as NSError).code)：\($0.localizedDescription)" } ?? "未知錯誤"
                     self.authDetail = detail
-                    self.healthUnavailableReason = "健康授權請求失敗，步數暫停用（定位與路線不受影響）。若錯誤含 Missing com.apple.developer.healthkit entitlement，代表目前簽名未含 HealthKit 權限：Sideloadly 免費簽名會拿掉健康權限，重簽幾次都一樣，請改用 iloader／AltStore／Impactor 等會保留權限的工具覆蓋安裝（資料保留）後回來再按「授權健康步數」；或用付費開發者帳號簽名。\(detail)"
+                    self.healthUnavailableReason = "健康授權請求失敗，步數暫停用（定位與路線不受影響）。若錯誤含 Missing com.apple.developer.healthkit entitlement，代表目前簽名未含 HealthKit 權限：Sideloadly 與 iloader Import IPA 都不會 provision HealthKit 權限，重簽幾次都一樣；要用步數，請用 AltStore／SideStore 從 ShiBaGPS 來源或 IPA 覆蓋安裝（資料保留，安裝時保留動態島擴充）後回來再按「授權健康步數」；或用付費開發者帳號簽名。\(detail)"
                     self.statusText = self.healthUnavailableReason ?? ""
                 }
             }
