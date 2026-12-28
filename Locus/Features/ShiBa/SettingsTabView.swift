@@ -374,9 +374,15 @@ struct SettingsTabView: View {
             permissionRow(icon: "bell.fill", title: "通知權限", value: notificationStatus,
                           ok: notificationStatus == "已授權")
             permissionRow(icon: "heart.fill", title: "健康連接（步數）",
-                          value: health.isAvailable ? (health.authorized ? "已授權" : "尚未授權") : "裝置不支援",
-                          ok: health.authorized)
-            Text("點任一列可前往系統設定調整權限。")
+                          value: health.isAvailable ? (health.authorized ? "已授權" : "尚未授權，點此授權") : "裝置不支援",
+                          ok: health.authorized) {
+                // HealthKit 不能靠跳 App 設定頁授權，必須直接向系統請求。
+                health.requestAuthorization()
+            }
+            if let detail = health.authDetail {
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("健康列點下去會直接請求 Apple 健康授權；其他列前往系統設定調整。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
@@ -384,9 +390,10 @@ struct SettingsTabView: View {
         .shibaCard()
     }
 
-    private func permissionRow(icon: String, title: String, value: String, ok: Bool?) -> some View {
+    private func permissionRow(icon: String, title: String, value: String, ok: Bool?,
+                               action: (() -> Void)? = nil) -> some View {
         Button {
-            openSystemSettings()
+            if let action { action() } else { openSystemSettings() }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)

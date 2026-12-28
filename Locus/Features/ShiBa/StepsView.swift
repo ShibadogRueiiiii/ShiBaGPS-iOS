@@ -11,6 +11,9 @@ final class HealthManager: ObservableObject {
     @Published var authorized = false
     @Published var statusText = ""
     @Published var lastError: String?
+    /// 最近一次健康授權結果（含錯誤碼），設定頁／步數頁顯示，方便判別是拒絕還是簽名缺權限。
+    @Published private(set) var authDetail: String?
+    @Published private(set) var isRequestingAuthorization = false
     /// 健康授權／entitlement 不可用時的降級提示：步數停用，定位等其他功能不受影響。
     @Published private(set) var healthUnavailableReason: String?
     /// 步數 Live Activity 不可用時的降級提示，寫入照常。
@@ -60,20 +63,32 @@ final class HealthManager: ObservableObject {
             statusText = healthUnavailableReason ?? ""
             return
         }
+        guard !isRequestingAuthorization else { return }
+        isRequestingAuthorization = true
+        // 每次都真的向系統請求，不被上一次失敗的降級提示擋住（換簽名工具覆蓋後可直接重試）。
+        healthUnavailableReason = nil
+        authDetail = "正在向 Apple 健康請求授權…"
         store.requestAuthorization(toShare: [stepType], read: [stepType]) { [weak self] success, error in
             Task { @MainActor in
                 guard let self else { return }
+                self.isRequestingAuthorization = false
                 self.refreshAuthorization()
                 if success {
                     self.healthUnavailableReason = nil
                     self.refreshTodaySteps()
-                    if !self.authorized {
-                        self.statusText = "尚未授權寫入步數，請到「設定 › 健康 › 資料取用與裝置 › ShiBaGPS」開啟步數權限。"
+                    if self.authorized {
+                        self.authDetail = "健康步數已授權，可以開始寫入。"
+                        self.statusText = self.authDetail ?? ""
+                    } else {
+                        // 系統已詢問過但未開啟寫入：requestAuthorization 不會再跳彈窗，須到健康設定開啟。
+                        self.authDetail = "系統未開啟步數寫入授權（可能先前按了不允許）。請到「設定 › 健康 › 資料取用與裝置 › ShiBaGPS」開啟步數，或開 Apple 健康 App › 個人檔案 › App › ShiBaGPS 開啟，之後回來再按授權。"
+                        self.statusText = self.authDetail ?? ""
                     }
                 } else {
-                    // entitlement 缺失／簽名未含健康權限等：降級停用步數，不閃退。
                     self.authorized = false
-                    self.healthUnavailableReason = "健康授權不可用（目前簽名未含 HealthKit 權限），步數功能已停用，定位與路線不受影響。Sideloadly 免費簽名會拿掉健康權限，重簽幾次都一樣；要用步數，請改用 iloader／AltStore／Impactor 等會保留權限的工具覆蓋安裝本 App（資料保留），或用付費開發者帳號簽名。\(error.map { "（\($0.localizedDescription)）" } ?? "")"
+                    let detail = error.map { "錯誤 \(($0 as NSError).domain) \(($0 as NSError).code)：\($0.localizedDescription)" } ?? "未知錯誤"
+                    self.authDetail = detail
+                    self.healthUnavailableReason = "健康授權請求失敗，步數暫停用（定位與路線不受影響）。若錯誤含 Missing com.apple.developer.healthkit entitlement，代表目前簽名未含 HealthKit 權限：Sideloadly 免費簽名會拿掉健康權限，重簽幾次都一樣，請改用 iloader／AltStore／Impactor 等會保留權限的工具覆蓋安裝（資料保留）後回來再按「授權健康步數」；或用付費開發者帳號簽名。\(detail)"
                     self.statusText = self.healthUnavailableReason ?? ""
                 }
             }
@@ -102,8 +117,8 @@ final class HealthManager: ObservableObject {
 
     /// 開始平滑切片寫入：每 20 秒寫一筆，步數依步頻 ±10% 擾動。
     func startWriting(cadence: Double, dailyCap: Int, target: Int) {
-        guard isAvailable, healthUnavailableReason == nil else {
-            statusText = healthUnavailableReason ?? "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
+        guard isAvailable else {
+            statusText = "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
             return
         }
         refreshAuthorization()
@@ -187,8 +202,8 @@ final class HealthManager: ObservableObject {
 
     func quickAdd(_ steps: Int) {
         guard steps > 0 else { return }
-        guard isAvailable, healthUnavailableReason == nil else {
-            statusText = healthUnavailableReason ?? "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
+        guard isAvailable else {
+            statusText = "此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。"
             return
         }
         refreshAuthorization()
@@ -264,23 +279,24 @@ struct StepsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     headerCard
-                    if let reason = health.healthUnavailableReason {
-                        infoCard(reason)
-                    } else if !health.isAvailable {
+                    if !health.isAvailable {
                         infoCard("此裝置不支援 Apple 健康，步數功能已停用（定位與路線不受影響）。")
                     } else if !health.authorized {
                         authCard
+                    }
+                    if let reason = health.healthUnavailableReason {
+                        infoCard(reason)
                     }
                     if let notice = health.liveActivityNotice {
                         infoCard(notice)
                     }
                     cadenceCard
                     controlCard
-                        .disabled(health.healthUnavailableReason != nil)
-                        .opacity(health.healthUnavailableReason != nil ? 0.5 : 1)
+                        .disabled(!health.authorized)
+                        .opacity(!health.authorized ? 0.5 : 1)
                     quickAddCard
-                        .disabled(health.healthUnavailableReason != nil)
-                        .opacity(health.healthUnavailableReason != nil ? 0.5 : 1)
+                        .disabled(!health.authorized)
+                        .opacity(!health.authorized ? 0.5 : 1)
                     if let warningText {
                         infoCard(warningText)
                     }
@@ -349,9 +365,13 @@ struct StepsView: View {
                 .font(.headline).foregroundStyle(ShibaTheme.red)
             Text("步數寫入需要健康授權。授權後，步數會寫入 Apple 健康，Pikmin Bloom 等遊戲即可讀取。")
                 .font(.subheadline).foregroundStyle(.secondary)
-            ShibaPrimaryButton(title: "授權健康步數", systemImage: "heart.fill", color: ShibaTheme.red) {
+            if let detail = health.authDetail {
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            ShibaPrimaryButton(title: health.isRequestingAuthorization ? "請求授權中…" : "授權健康步數", systemImage: "heart.fill", color: ShibaTheme.red) {
                 health.requestAuthorization()
             }
+            .disabled(health.isRequestingAuthorization)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
