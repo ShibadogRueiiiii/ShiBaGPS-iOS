@@ -73,7 +73,7 @@ final class HealthManager: ObservableObject {
                 } else {
                     // entitlement 缺失／簽名未含健康權限等：降級停用步數，不閃退。
                     self.authorized = false
-                    self.healthUnavailableReason = "健康授權不可用（可能簽名未含 HealthKit entitlement），步數功能已停用，定位與路線不受影響。請用電腦 Sideloadly 重新簽名安裝後再試（每 7 天內一定要連電腦重新簽名一次）。\(error.map { "（\($0.localizedDescription)）" } ?? "")"
+                    self.healthUnavailableReason = "健康授權不可用（目前簽名未含 HealthKit 權限），步數功能已停用，定位與路線不受影響。Sideloadly 免費簽名會拿掉健康權限，重簽幾次都一樣；要用步數，請改用 iloader／AltStore／Impactor 等會保留權限的工具覆蓋安裝本 App（資料保留），或用付費開發者帳號簽名。\(error.map { "（\($0.localizedDescription)）" } ?? "")"
                     self.statusText = self.healthUnavailableReason ?? ""
                 }
             }

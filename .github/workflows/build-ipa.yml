@@ -25,6 +25,13 @@ jobs:
           echo "App: $APP"
           mkdir -p Payload
           cp -R "$APP" Payload/
+          # Ad-hoc sign with declared entitlements so sideloader tools can see
+          # (and provision) HealthKit; an unsigned binary carries no entitlements.
+          APPDIR=$(find Payload -maxdepth 1 -name "*.app" | head -1)
+          codesign --force --sign - --entitlements Locus/Resources/Locus.entitlements "$APPDIR"
+          codesign -d --entitlements :- "$APPDIR" > /tmp/entitlements.txt
+          cat /tmp/entitlements.txt
+          grep -q "com.apple.developer.healthkit" /tmp/entitlements.txt
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
           zip -r "ShiBaGPS-iOS-${VERSION}.ipa" Payload
           ls -lh ShiBaGPS-iOS-*.ipa
