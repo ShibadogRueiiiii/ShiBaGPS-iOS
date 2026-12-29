@@ -47,6 +47,91 @@ struct ShibaRunParams {
     var potRadius: Double = 10   // 掛盆互動範圍（公尺），0 = 原地停留
 }
 
+/// 路線進度記憶（暫停/停止自動保存，下次執行同一條路線詢問繼續或重新開始）。
+struct SavedRouteProgress: Codable {
+    var name: String
+    var modeRaw: String
+    var pointIndex: Int      // 1-based 目前點位
+    var lap: Int
+    var forward: Bool
+    var pointsCount: Int
+    var fingerprint: String
+    var savedAt: Date
+    var speedKmh: Double
+    var laps: Int
+    var loopStyleRaw: String
+    var flowerRadius: Double
+    var flowerStartWait: Double
+    var flowerEndWait: Double
+    var potFirstWait: Double
+    var potWait: Double
+    var potRadius: Double
+
+    var params: ShibaRunParams {
+        var p = ShibaRunParams()
+        p.mode = ShibaRunMode(rawValue: modeRaw) ?? .cruise
+        p.speedKmh = speedKmh
+        p.laps = laps
+        p.loopStyle = ShibaLoopStyle(rawValue: loopStyleRaw) ?? .returnToStart
+        p.flowerRadius = flowerRadius
+        p.flowerStartWait = flowerStartWait
+        p.flowerEndWait = flowerEndWait
+        p.potFirstWait = potFirstWait
+        p.potWait = potWait
+        p.potRadius = potRadius
+        return p
+    }
+}
+
+enum RouteProgressStore {
+    private static let key = "shiba.routeProgress.v1"
+
+    static func fingerprint(name: String, points: [CLLocationCoordinate2D]) -> String {
+        let lat = points.reduce(0.0) { $0 + $1.latitude }
+        let lon = points.reduce(0.0) { $0 + $1.longitude }
+        return "\(name)|\(points.count)|\(String(format: "%.5f", lat))|\(String(format: "%.5f", lon))"
+    }
+
+    private static func loadAll() -> [String: SavedRouteProgress] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let dict = try? JSONDecoder().decode([String: SavedRouteProgress].self, from: data)
+        else { return [:] }
+        return dict
+    }
+
+    private static func saveAll(_ dict: [String: SavedRouteProgress]) {
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func save(_ progress: SavedRouteProgress) {
+        var dict = loadAll()
+        dict[progress.fingerprint] = progress
+        saveAll(dict)
+    }
+
+    /// 取出有效進度；路線點位變更/失效時安全忽略並清除。
+    static func validProgress(name: String, points: [CLLocationCoordinate2D]) -> SavedRouteProgress? {
+        let fp = fingerprint(name: name, points: points)
+        guard let progress = loadAll()[fp] else { return nil }
+        guard progress.pointsCount == points.count,
+              progress.pointIndex >= 1, progress.pointIndex <= points.count,
+              ShibaRunMode(rawValue: progress.modeRaw) != nil
+        else {
+            clear(fingerprint: fp)
+            return nil
+        }
+        return progress
+    }
+
+    static func clear(fingerprint: String) {
+        var dict = loadAll()
+        dict.removeValue(forKey: fingerprint)
+        saveAll(dict)
+    }
+}
+
 /// 路線執行引擎：巡航／繞圈種花／跳點收果／掛盆，支援暫停、繼續、停止與進度顯示。
 @MainActor
 final class RouteRunner: ObservableObject {
@@ -69,6 +154,7 @@ final class RouteRunner: ObservableObject {
     private var runParams = ShibaRunParams()
     /// 「跳到下一個點位」請求：移動/停留原語看到後立即結束目前點，模式迴圈進下一點時清除。
     private var skipPending = false
+    private var currentForward = true
     private var activity: Activity<RouteActivityAttributes>?
     private weak var session: SpoofSession?
     private var pairing: PairingStore?
@@ -80,7 +166,8 @@ final class RouteRunner: ObservableObject {
     }
 
     func start(name: String, points: [CLLocationCoordinate2D], params: ShibaRunParams,
-               session: SpoofSession, pairing: PairingStore) {
+               session: SpoofSession, pairing: PairingStore,
+               resume: SavedRouteProgress? = nil) {
         guard points.count >= 1 else { return }
         stop()
         self.session = session
@@ -88,8 +175,9 @@ final class RouteRunner: ObservableObject {
         routeName = name
         mode = params.mode
         totalPoints = points.count
-        currentPoint = 0
-        currentLap = 1
+        currentPoint = resume?.pointIndex ?? 0
+        currentLap = resume?.lap ?? 1
+        currentForward = resume?.forward ?? true
         totalLaps = params.mode == .cruise ? params.laps : 1
         speedMps = max(0.14, params.speedKmh / 3.6)
         runPoints = points
@@ -104,14 +192,21 @@ final class RouteRunner: ObservableObject {
 
         task = Task { [weak self] in
             guard let self else { return }
+            let startIndex = resume?.pointIndex ?? 1
             switch params.mode {
-            case .cruise: await self.runCruise(points: points, params: params)
-            case .flower: await self.runFlower(centers: points, params: params)
-            case .fruit: await self.runFruit(points: points, params: params)
-            case .pot: await self.runPot(points: points, params: params)
+            case .cruise:
+                await self.runCruise(points: points, params: params,
+                                     startIndex: startIndex,
+                                     startLap: resume?.lap ?? 1,
+                                     startForward: resume?.forward ?? true)
+            case .flower: await self.runFlower(centers: points, params: params, startIndex: startIndex)
+            case .fruit: await self.runFruit(points: points, params: params, startIndex: startIndex)
+            case .pot: await self.runPot(points: points, params: params, startIndex: startIndex)
             }
             if !Task.isCancelled {
                 self.statusText = "已完成，停留在最後座標"
+                RouteProgressStore.clear(
+                    fingerprint: RouteProgressStore.fingerprint(name: name, points: points))
                 self.updateLiveActivity()
             }
             self.isRunning = false
@@ -126,6 +221,7 @@ final class RouteRunner: ObservableObject {
     func pause() {
         guard isRunning else { return }
         isPaused = true
+        saveProgress()
         statusText = "已暫停"
         updateLiveActivity()
     }
@@ -135,6 +231,30 @@ final class RouteRunner: ObservableObject {
         isPaused = false
         statusText = "執行中"
         updateLiveActivity()
+    }
+
+    /// 暫停/停止自動保存進度（不同路線各自記憶，持久保存）。
+    private func saveProgress() {
+        guard !runPoints.isEmpty, currentPoint >= 1 else { return }
+        let params = runParams
+        RouteProgressStore.save(SavedRouteProgress(
+            name: routeName,
+            modeRaw: params.mode.rawValue,
+            pointIndex: currentPoint,
+            lap: currentLap,
+            forward: currentForward,
+            pointsCount: runPoints.count,
+            fingerprint: RouteProgressStore.fingerprint(name: routeName, points: runPoints),
+            savedAt: Date(),
+            speedKmh: params.speedKmh,
+            laps: params.laps,
+            loopStyleRaw: params.loopStyle.rawValue,
+            flowerRadius: params.flowerRadius,
+            flowerStartWait: params.flowerStartWait,
+            flowerEndWait: params.flowerEndWait,
+            potFirstWait: params.potFirstWait,
+            potWait: params.potWait,
+            potRadius: params.potRadius))
     }
 
     /// 快轉：立即跳過目前正在前往／停留的點，前往下一個路徑點。
@@ -187,6 +307,7 @@ final class RouteRunner: ObservableObject {
     /// 停止執行，定位停留在目前座標（不還原真實位置）。
     func stop() {
         let wasRunning = isRunning
+        if wasRunning { saveProgress() }
         task?.cancel()
         task = nil
         if wasRunning { statusText = "已停止，停留在目前座標" }
@@ -301,18 +422,24 @@ final class RouteRunner: ObservableObject {
 
     // MARK: - 各模式
 
-    private func runCruise(points: [CLLocationCoordinate2D], params: ShibaRunParams) async {
-        var lap = 1
-        var forward = true
+    private func runCruise(points: [CLLocationCoordinate2D], params: ShibaRunParams,
+                           startIndex: Int = 1, startLap: Int = 1, startForward: Bool = true) async {
+        var lap = startLap
+        var forward = startForward
+        var resumeOffset: Int? = startIndex > 1 || startLap > 1 || !startForward
+            ? (startForward ? startIndex - 1 : points.count - startIndex) : nil
         while !Task.isCancelled {
             currentLap = lap
+            currentForward = forward
             updateLiveActivity()
             let sequence = forward ? points : Array(points.reversed())
-            for (index, point) in sequence.enumerated() {
+            let offset = resumeOffset ?? 0
+            resumeOffset = nil
+            for (index, point) in sequence.enumerated().dropFirst(offset) {
                 if Task.isCancelled { return }
                 currentPoint = forward ? index + 1 : points.count - index
                 beginPoint()
-                if index == 0 {
+                if index == offset {
                     teleport(point)
                 } else {
                     await walk(to: point)
@@ -330,8 +457,8 @@ final class RouteRunner: ObservableObject {
         }
     }
 
-    private func runFlower(centers: [CLLocationCoordinate2D], params: ShibaRunParams) async {
-        for (index, center) in centers.enumerated() {
+    private func runFlower(centers: [CLLocationCoordinate2D], params: ShibaRunParams, startIndex: Int = 1) async {
+        for (index, center) in centers.enumerated().dropFirst(max(0, startIndex - 1)) {
             if Task.isCancelled { return }
             currentPoint = index + 1
             beginPoint()
@@ -354,8 +481,8 @@ final class RouteRunner: ObservableObject {
         }
     }
 
-    private func runFruit(points: [CLLocationCoordinate2D], params: ShibaRunParams) async {
-        for (index, point) in points.enumerated() {
+    private func runFruit(points: [CLLocationCoordinate2D], params: ShibaRunParams, startIndex: Int = 1) async {
+        for (index, point) in points.enumerated().dropFirst(max(0, startIndex - 1)) {
             if Task.isCancelled { return }
             currentPoint = index + 1
             beginPoint()
@@ -368,8 +495,8 @@ final class RouteRunner: ObservableObject {
         }
     }
 
-    private func runPot(points: [CLLocationCoordinate2D], params: ShibaRunParams) async {
-        for (index, point) in points.enumerated() {
+    private func runPot(points: [CLLocationCoordinate2D], params: ShibaRunParams, startIndex: Int = 1) async {
+        for (index, point) in points.enumerated().dropFirst(max(0, startIndex - 1)) {
             if Task.isCancelled { return }
             currentPoint = index + 1
             beginPoint()

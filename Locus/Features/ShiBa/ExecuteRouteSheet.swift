@@ -26,6 +26,9 @@ struct ExecuteRouteSheet: View {
     private var mode: ShibaRunMode { ShibaRunMode(rawValue: modeRaw) ?? .cruise }
 
     @State private var tzWarning: TzLookup.Info?
+    @State private var savedProgress: SavedRouteProgress?
+    @State private var showProgressChoice = false
+    @State private var pendingResume: SavedRouteProgress?
 
     var body: some View {
         NavigationStack {
@@ -81,7 +84,12 @@ struct ExecuteRouteSheet: View {
                         title: mode == .pot ? "確認完成開始掛盆" : "開始執行",
                         systemImage: "play.fill"
                     ) {
-                        confirmTimezoneThenStart()
+                        if let progress = RouteProgressStore.validProgress(name: routeName, points: points) {
+                            savedProgress = progress
+                            showProgressChoice = true
+                        } else {
+                            confirmTimezoneThenStart()
+                        }
                     }
                 }
                 .padding(16)
@@ -96,6 +104,24 @@ struct ExecuteRouteSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .confirmationDialog("這條路線有上次進度", isPresented: $showProgressChoice, titleVisibility: .visible) {
+            Button("繼續上次進度") {
+                pendingResume = savedProgress
+                confirmTimezoneThenStart()
+            }
+            Button("重新開始", role: .destructive) {
+                if let progress = savedProgress {
+                    RouteProgressStore.clear(fingerprint: progress.fingerprint)
+                }
+                pendingResume = nil
+                confirmTimezoneThenStart()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let progress = savedProgress {
+                Text("上次停在第 \(progress.pointIndex)/\(progress.pointsCount) 點・第 \(progress.lap) 圈（\(ShibaRunMode(rawValue: progress.modeRaw)?.title ?? "")）。要繼續上次進度，還是重新開始？")
+            }
+        }
         .alert("時區提醒", isPresented: Binding(
             get: { tzWarning != nil },
             set: { if !$0 { tzWarning = nil } }
@@ -188,6 +214,14 @@ struct ExecuteRouteSheet: View {
     }
 
     private func start() {
+        if let resume = pendingResume {
+            runner.start(name: routeName, points: points, params: resume.params,
+                         session: session, pairing: pairing, resume: resume)
+            pendingResume = nil
+            onStarted?()
+            dismiss()
+            return
+        }
         var params = ShibaRunParams()
         params.mode = mode
         params.speedKmh = speedKmh
