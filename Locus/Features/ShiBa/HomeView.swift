@@ -161,6 +161,17 @@ struct HomeView: View {
                             .overlay(Circle().stroke(.white, lineWidth: 2))
                     }
                 }
+                if runner.isRunning, runner.runPoints.count > 1 {
+                    MapPolyline(coordinates: runner.runPoints)
+                        .stroke(ShibaTheme.orange, lineWidth: 3)
+                }
+                if runner.isRunning {
+                    ForEach(Array(runner.runPoints.enumerated()), id: \.offset) { index, point in
+                        Annotation("", coordinate: point) {
+                            routePointPin(index: index)
+                        }
+                    }
+                }
                 if let sim = session.simulated {
                     Annotation("", coordinate: sim, anchor: .bottom) {
                         VStack(spacing: 0) {
@@ -199,6 +210,32 @@ struct HomeView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
+    }
+
+    /// 執行中路線座標點圖釘：目前目標點紅色放大、已走過淡化、未走藍色編號；
+    /// 點位很多（>60）時改小圓點，只標目標點與每 10 個編號，避免糊成一團。
+    @ViewBuilder
+    private func routePointPin(index: Int) -> some View {
+        let number = index + 1
+        let isTarget = number == runner.currentPoint
+        let isPassed = number < runner.currentPoint
+        let many = runner.runPoints.count > 60
+        if many, !isTarget, number % 10 != 0 {
+            Circle()
+                .fill(isPassed ? Color.gray.opacity(0.45) : ShibaTheme.blue.opacity(0.75))
+                .frame(width: 8, height: 8)
+                .overlay(Circle().stroke(.white, lineWidth: 1))
+        } else {
+            Text("\(number)")
+                .font(.caption2.bold())
+                .foregroundStyle(.white)
+                .frame(width: isTarget ? 32 : 22, height: isTarget ? 32 : 22)
+                .background(Circle().fill(
+                    isTarget ? ShibaTheme.red
+                        : isPassed ? Color.gray.opacity(0.55)
+                        : ShibaTheme.blue))
+                .overlay(Circle().stroke(.white, lineWidth: isTarget ? 3 : 2))
+        }
     }
 
     /// 路線執行中地圖鏡頭平滑跟隨目前模擬位置；用戶手動拖圖後約 10 秒不搶地圖。

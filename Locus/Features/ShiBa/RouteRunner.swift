@@ -64,7 +64,8 @@ final class RouteRunner: ObservableObject {
     @Published private(set) var liveActivityNotice: String?
 
     private var task: Task<Void, Never>?
-    private var runPoints: [CLLocationCoordinate2D] = []
+    /// 目前執行路線的全部座標點（供首頁地圖畫連線與編號圖釘），停止/完成後清除。
+    @Published private(set) var runPoints: [CLLocationCoordinate2D] = []
     private var runParams = ShibaRunParams()
     /// 「跳到下一個點位」請求：移動/停留原語看到後立即結束目前點，模式迴圈進下一點時清除。
     private var skipPending = false
@@ -115,6 +116,7 @@ final class RouteRunner: ObservableObject {
             }
             self.isRunning = false
             self.isPaused = false
+            self.runPoints = []
             if !Task.isCancelled {
                 await self.endLiveActivity()
             }
@@ -191,6 +193,7 @@ final class RouteRunner: ObservableObject {
         isRunning = false
         isPaused = false
         skipPending = false
+        runPoints = []
         if wasRunning {
             Task { await endLiveActivity() }
         }
