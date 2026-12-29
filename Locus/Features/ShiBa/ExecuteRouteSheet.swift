@@ -69,6 +69,8 @@ struct ExecuteRouteSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .shibaCard()
 
+                    FieldExecuteCard(routeName: routeName, points: points)
+
                     if !pairing.hasPairingFile {
                         Label("尚未配對：請先到「設定」完成本機配對或匯入配對檔。", systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline)

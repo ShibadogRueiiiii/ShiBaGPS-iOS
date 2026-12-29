@@ -7,6 +7,8 @@ struct LibraryView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var runner: RouteRunner
+    @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var field: FieldRegistryClient
 
     @AppStorage("shiba.sortMode") private var sortModeRaw: String = ShibaSortMode.pinnedFirst.rawValue
 
@@ -60,6 +62,9 @@ struct LibraryView: View {
         NavigationStack {
             VStack(spacing: 10) {
                 header
+                if auth.isLoggedIn, !field.freshRecords.isEmpty {
+                    freshFieldBanner
+                }
                 subTabBar
                 if isRoutes { tagBar }
                 toolbarRow
@@ -157,6 +162,40 @@ struct LibraryView: View {
         } message: {
             Text(alertText ?? "")
         }
+    }
+
+    private var freshFieldBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("🌸 新花區（已全開 1 小時內）").font(.headline).foregroundStyle(ShibaTheme.navy)
+            ForEach(field.freshRecords) { record in
+                HStack(spacing: 8) {
+                    Text("\(record.route)｜\(record.flower)")
+                        .font(.subheadline).lineLimit(1)
+                    Spacer()
+                    if let expires = record.expires {
+                        let remaining = max(0, Int(expires.timeIntervalSinceNow / 60))
+                        Text("剩 \(remaining / 60):\(String(format: "%02d", remaining % 60))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Button("▶ 執行") {
+                        if let route = library.routes.first(where: {
+                            FieldRegistryClient.identify(
+                                name: $0.name, points: $0.coordinates,
+                                isSuper: auth.isSuper)?.route == record.route
+                        }) {
+                            executeRoute = route
+                        } else {
+                            alertText = "路徑庫裡找不到「\(record.route)」，請先匯入這條路線。"
+                        }
+                    }
+                    .font(.subheadline.weight(.bold))
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .shibaCard()
+        .task { await field.pollIfNeeded() }
     }
 
     // MARK: - 頁首

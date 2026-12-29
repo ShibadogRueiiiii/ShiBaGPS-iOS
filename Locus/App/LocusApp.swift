@@ -7,6 +7,8 @@ struct LocusApp: App {
     @StateObject private var library = LibraryStore()
     @StateObject private var runner = RouteRunner()
     @StateObject private var health = HealthManager()
+    @StateObject private var auth = AuthManager()
+    @StateObject private var field = FieldRegistryClient()
     @AppStorage(SetupGate.defaultsKey) private var setupComplete = false
     @AppStorage(ShibaDisclaimer.agreedVersionKey) private var disclaimerAgreedVersion = 0
 
@@ -36,6 +38,8 @@ struct LocusApp: App {
             .environmentObject(library)
             .environmentObject(runner)
             .environmentObject(health)
+            .environmentObject(auth)
+            .environmentObject(field)
             .preferredColorScheme(.light)
             .onOpenURL { url in
                 handleIncoming(url)

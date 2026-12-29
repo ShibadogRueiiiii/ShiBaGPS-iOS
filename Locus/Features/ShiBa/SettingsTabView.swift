@@ -11,6 +11,7 @@ struct SettingsTabView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var health: HealthManager
+    @EnvironmentObject private var auth: AuthManager
 
     @State private var vpnConnected = LocalDevVPN.isConnected
     @State private var vpnInstalled = LocalDevVPN.isInstalled
@@ -57,7 +58,11 @@ struct SettingsTabView: View {
                     linksCard
                     backupCard
                     diagnosticCard
+                    if auth.isLoggedIn {
+                        fieldLinkCard
+                    }
                     aboutCard
+                    LoginCard()
                 }
                 .padding(14)
             }
@@ -471,6 +476,40 @@ struct SettingsTabView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private var fieldLinkCard: some View {
+        VStack(spacing: 10) {
+            Button {
+                openURL("https://picmingpxset.vercel.app/field")
+            } label: {
+                HStack(spacing: 8) {
+                    Text("🌱").font(.title3)
+                    Text("柴狗田地登記").font(.headline)
+                    Spacer()
+                    Image(systemName: "arrow.up.right.square").font(.subheadline)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.green))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            NavigationLink {
+                ChangelogView()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("📜").font(.title3)
+                    Text("版本紀錄").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.subheadline)
+                }
+                .foregroundStyle(ShibaTheme.navy)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.card))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
         }
     }
 
