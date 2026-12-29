@@ -203,12 +203,7 @@ final class FieldRegistryClient: ObservableObject {
                          isSuper: Bool) -> FieldData.Entry? {
         let entries = FieldData.entries.filter { isSuper || $0.category != superOnlyCategory }
         func normalize(_ text: String) -> String {
-            // 用戶路線名常省略「朵/苗」（例：印度 新花田1 12收 vs 內建
-            // 印度 新花田1 12朵收），正規化一併去掉才認得同名。
-            text.lowercased()
-                .filter { !$0.isWhitespace && $0 != "_" && $0 != "-" }
-                .replacingOccurrences(of: "朵", with: "")
-                .replacingOccurrences(of: "苗", with: "")
+            text.lowercased().filter { !$0.isWhitespace && $0 != "_" && $0 != "-" }
         }
         if let exact = entries.first(where: { normalize($0.route) == normalize(name) }) {
             return exact

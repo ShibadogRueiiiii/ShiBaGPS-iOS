@@ -141,7 +141,6 @@ struct LoginCard: View {
 /// 版本紀錄（只登入用戶；最新到最舊，每版加一條）。
 struct ChangelogView: View {
     static let entries: [(String, String)] = [
-        ("1.4.13", "田地登記執行修正：未登入點田地路線會提示先登入、路線名省略「朵/苗」也認得（例：印度 新花田1 12收）。"),
         ("1.4.12", "登入系統（共用安卓後端、註冊審核）、田地登記連動（預留/第一顆剛開/已全開/新花區）、設定田地連結與版本紀錄。"),
         ("1.4.11", "雲端自動匯入刷盆/純點、資料夾遞迴匯入 GPX、易移/AutoFarm 匯入、🕘紀錄、重複匯入提醒、最佳化路線、複製座標偵測、一鍵診斷上傳。"),
         ("1.4.10", "下一個點位快轉、地圖跟隨模擬位置、執行中路線點位圖釘、進度記憶（繼續/重新開始）。"),
@@ -192,27 +191,8 @@ struct FieldExecuteCard: View {
         return FieldRegistryClient.identify(name: routeName, points: points, isSuper: auth.isSuper)
     }
 
-    /// 未登入但這條是田地路線：給明確提示，避免用戶以為登記壞掉
-    /// （只提示要登入，不顯示登記狀態/花種等資料）。
-    private var isFieldRouteWhenLoggedOut: Bool {
-        guard !auth.isLoggedIn else { return false }
-        return FieldRegistryClient.identify(
-            name: routeName, points: points, isSuper: false) != nil
-    }
-
     var body: some View {
-        if isFieldRouteWhenLoggedOut {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("🌱 田地登記")
-                    .font(.headline).foregroundStyle(ShibaTheme.navy)
-                Text("這條是田地登記路線，登入後可在這裡預留登記。請到「設定」最下方登入，再回來點執行。")
-                    .font(.subheadline)
-                    .foregroundStyle(ShibaTheme.orange)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .shibaCard()
-        } else if let entry {
+        if let entry {
             let record = field.record(for: entry)
             let mine = record?.user == auth.displayName
             let takenByOther = record != nil && record!.state != "free" && !mine && !auth.isSuper
