@@ -25,6 +25,11 @@ struct HomeView: View {
         span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
     ))
     @State private var centerCoordinate = CLLocationCoordinate2D(latitude: 22.6273, longitude: 120.3014)
+    @State private var mapSpan = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+    /// 用戶手動拖地圖後暫停跟隨到此時間（約 10 秒），不要跟用戶搶地圖。
+    @State private var followPausedUntil: Date?
+    /// 程式自己移動鏡頭的保護窗，避免把跟隨動畫誤判成用戶拖圖。
+    @State private var programmaticCameraUntil: Date?
     @State private var mapStyleIndex = 0
     @State private var showSpeedSheet = false
     @State private var showJoystick = false
@@ -111,6 +116,9 @@ struct HomeView: View {
             session.speedKmh = speedKmh
         }
         .onChange(of: speedKmh) { _, value in session.speedKmh = value }
+        .onReceive(session.$simulated) { coordinate in
+            followSimulatedOnMap(coordinate)
+        }
         .sheet(isPresented: $showSpeedSheet) { speedSheet }
         .sheet(isPresented: $showCannonAim) { cannonAimSheet }
         .sheet(isPresented: $showScreenshotAim) { screenshotAimSheet }
@@ -174,6 +182,16 @@ struct HomeView: View {
             .mapControlVisibility(.hidden)
             .onMapCameraChange(frequency: .continuous) { context in
                 centerCoordinate = context.region.center
+                mapSpan = context.region.span
+                // 路線執行中用戶手動拖圖（鏡頭中心明顯離開模擬位置）→ 暫停跟隨約 10 秒。
+                if runner.isRunning,
+                   let sim = session.simulated,
+                   programmaticCameraUntil.map({ Date() > $0 }) ?? true {
+                    let spanMeters = context.region.span.latitudeDelta * 111_000
+                    if distanceMeters(context.region.center, sim) > max(40, spanMeters * 0.25) {
+                        followPausedUntil = Date().addingTimeInterval(10)
+                    }
+                }
             }
             .onTapGesture { point in
                 guard isRoutePanel, let coord = proxy.convert(point, from: .local) else { return }
@@ -181,6 +199,19 @@ struct HomeView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
+    }
+
+    /// 路線執行中地圖鏡頭平滑跟隨目前模擬位置；用戶手動拖圖後約 10 秒不搶地圖。
+    private func followSimulatedOnMap(_ coordinate: CLLocationCoordinate2D?) {
+        guard runner.isRunning, let coordinate else { return }
+        if let until = followPausedUntil, Date() < until { return }
+        followPausedUntil = nil
+        // 已經在畫面中央附近就不用動，避免鏡頭抖動。
+        if distanceMeters(centerCoordinate, coordinate) < 5 { return }
+        programmaticCameraUntil = Date().addingTimeInterval(0.8)
+        withAnimation(.easeInOut(duration: 0.5)) {
+            camera = .region(MKCoordinateRegion(center: coordinate, span: mapSpan))
+        }
     }
 
     private var crosshair: some View {
@@ -356,6 +387,7 @@ struct HomeView: View {
     // MARK: - 運行中卡片
 
     private var runningCard: some View {
+        VStack(spacing: 8) {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(runner.progressText)
@@ -378,6 +410,19 @@ struct HomeView: View {
             ShibaIconButton(systemImage: "stop.fill", tint: ShibaTheme.red, size: 40) {
                 runner.stop()
             }
+        }
+        Button {
+            runner.skipToNextPoint()
+        } label: {
+            Text("⏭ 下一個點位")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ShibaTheme.blue))
+                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
         }
         .padding(12)
         .shibaCard()

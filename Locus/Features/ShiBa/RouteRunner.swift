@@ -64,6 +64,10 @@ final class RouteRunner: ObservableObject {
     @Published private(set) var liveActivityNotice: String?
 
     private var task: Task<Void, Never>?
+    private var runPoints: [CLLocationCoordinate2D] = []
+    private var runParams = ShibaRunParams()
+    /// 「跳到下一個點位」請求：移動/停留原語看到後立即結束目前點，模式迴圈進下一點時清除。
+    private var skipPending = false
     private var activity: Activity<RouteActivityAttributes>?
     private weak var session: SpoofSession?
     private var pairing: PairingStore?
@@ -87,6 +91,9 @@ final class RouteRunner: ObservableObject {
         currentLap = 1
         totalLaps = params.mode == .cruise ? params.laps : 1
         speedMps = max(0.14, params.speedKmh / 3.6)
+        runPoints = points
+        runParams = params
+        skipPending = false
         isRunning = true
         isPaused = false
         statusText = "執行中"
@@ -128,6 +135,53 @@ final class RouteRunner: ObservableObject {
         updateLiveActivity()
     }
 
+    /// 快轉：立即跳過目前正在前往／停留的點，前往下一個路徑點。
+    /// 最後一個點按了依模式邏輯進下一圈或結束；暫停中按了跳點後維持暫停。
+    func skipToNextPoint() {
+        guard isRunning, !skipPending else { return }
+        skipPending = true
+        statusText = isPaused ? "已暫停（跳到下一個點位）" : "跳到下一個點位"
+        refreshEstimatedFinish()
+        updateLiveActivity()
+    }
+
+    /// 進到新點位時清除跳點請求並依剩餘點位重算預估完成時間。
+    private func beginPoint() {
+        skipPending = false
+        statusText = isPaused ? "已暫停" : "執行中"
+        refreshEstimatedFinish()
+        updateLiveActivity()
+    }
+
+    private func refreshEstimatedFinish() {
+        guard !runPoints.isEmpty else { return }
+        let params = runParams
+        let remainingPoints = max(0, totalPoints - currentPoint)
+        var seconds: Double = 0
+        switch params.mode {
+        case .cruise:
+            guard params.laps > 0 else { estimatedFinish = nil; return }
+            var lapDistance: Double = 0
+            if runPoints.count > 1 {
+                for i in 1..<runPoints.count {
+                    lapDistance += distanceMeters(runPoints[i - 1], runPoints[i])
+                }
+            }
+            let lapSeconds = lapDistance / speedMps
+            let fraction = totalPoints > 0 ? Double(remainingPoints) / Double(totalPoints) : 0
+            seconds = lapSeconds * (fraction + Double(max(0, params.laps - currentLap)))
+        case .flower:
+            let circle = 2 * Double.pi * params.flowerRadius
+            seconds = Double(remainingPoints)
+                * (circle / speedMps + params.flowerStartWait + params.flowerEndWait)
+        case .fruit:
+            seconds = Double(remainingPoints) * (20 / speedMps + 1 + 3)
+        case .pot:
+            seconds = Double(remainingPoints) * params.potWait
+        }
+        estimatedFinish = Date().addingTimeInterval(seconds)
+    }
+
     /// 停止執行，定位停留在目前座標（不還原真實位置）。
     func stop() {
         let wasRunning = isRunning
@@ -136,6 +190,7 @@ final class RouteRunner: ObservableObject {
         if wasRunning { statusText = "已停止，停留在目前座標" }
         isRunning = false
         isPaused = false
+        skipPending = false
         if wasRunning {
             Task { await endLiveActivity() }
         }
@@ -178,13 +233,14 @@ final class RouteRunner: ObservableObject {
     private func waitForConnection() async -> Bool {
         guard let session else { return true }
         var waited = false
-        while session.isReconnecting, !Task.isCancelled {
+        while session.isReconnecting, !Task.isCancelled, !skipPending {
             waited = true
             statusText = "隧道中斷，自動重新握手中…"
             updateLiveActivity()
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         if Task.isCancelled { return false }
+        if skipPending { return true }
         if session.connectionDropped {
             stop()
             statusText = "隧道中斷且自動重試失敗，路線已停止。請檢查隧道後按「一鍵重新握手」，再重新執行路線。"
@@ -252,7 +308,7 @@ final class RouteRunner: ObservableObject {
             for (index, point) in sequence.enumerated() {
                 if Task.isCancelled { return }
                 currentPoint = forward ? index + 1 : points.count - index
-                updateLiveActivity()
+                beginPoint()
                 if index == 0 {
                     teleport(point)
                 } else {
@@ -275,7 +331,7 @@ final class RouteRunner: ObservableObject {
         for (index, center) in centers.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
-            updateLiveActivity()
+            beginPoint()
             // 12 點鐘方向為起點，逆時針繞完整一圈回到起點。
             let steps = 36
             var circle: [CLLocationCoordinate2D] = []
@@ -288,7 +344,7 @@ final class RouteRunner: ObservableObject {
             teleport(circle[0])
             await wait(seconds: params.flowerStartWait)
             for point in circle.dropFirst() {
-                if Task.isCancelled { return }
+                if Task.isCancelled || skipPending { break }
                 await walk(to: point)
             }
             await wait(seconds: params.flowerEndWait)
@@ -299,7 +355,7 @@ final class RouteRunner: ObservableObject {
         for (index, point) in points.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
-            updateLiveActivity()
+            beginPoint()
             let west = offsetCoordinate(point, eastMeters: -10, northMeters: 0)
             let east = offsetCoordinate(point, eastMeters: 10, northMeters: 0)
             teleport(west)
@@ -313,7 +369,7 @@ final class RouteRunner: ObservableObject {
         for (index, point) in points.enumerated() {
             if Task.isCancelled { return }
             currentPoint = index + 1
-            updateLiveActivity()
+            beginPoint()
             let stay = index == 0 ? params.potFirstWait : params.potWait
             if params.potRadius > 0 {
                 // 互動範圍：瞬移到圓的 12 點鐘方向，停留期間以座標為中心繞圈。
@@ -334,7 +390,7 @@ final class RouteRunner: ObservableObject {
         }
         var elapsed: Double = 0
         var angle: Double = 0   // 0 = 12 點鐘方向
-        while elapsed < seconds, !Task.isCancelled {
+        while elapsed < seconds, !Task.isCancelled, !skipPending {
             await waitWhilePaused()
             if Task.isCancelled { return }
             if await !waitForConnection() { return }
@@ -364,10 +420,11 @@ final class RouteRunner: ObservableObject {
             teleport(target)
             return
         }
-        while !Task.isCancelled {
+        while !Task.isCancelled, !skipPending {
             await waitWhilePaused()
-            if Task.isCancelled { return }
+            if Task.isCancelled || skipPending { return }
             if await !waitForConnection() { return }
+            if skipPending { return }
             let remaining = distanceMeters(current, target)
             if remaining < 0.5 {
                 session.applyCoordinate(target, pairing: pairing)
@@ -386,7 +443,7 @@ final class RouteRunner: ObservableObject {
 
     private func wait(seconds: Double) async {
         var remaining = seconds
-        while remaining > 0, !Task.isCancelled {
+        while remaining > 0, !Task.isCancelled, !skipPending {
             await waitWhilePaused()
             if await !waitForConnection() { return }
             let slice = min(0.25, remaining)
@@ -396,7 +453,7 @@ final class RouteRunner: ObservableObject {
     }
 
     private func waitWhilePaused() async {
-        while isPaused, !Task.isCancelled {
+        while isPaused, !Task.isCancelled, !skipPending {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
