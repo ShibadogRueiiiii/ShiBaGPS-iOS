@@ -2,6 +2,7 @@ import CoreLocation
 import Network
 import HealthKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -26,6 +27,7 @@ struct SettingsTabView: View {
     @State private var showUpdateAlert = false
     @State private var updateError = false
     @State private var showCellularHandshakeWarning = false
+    @State private var uploadingDiagnostic = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var appVersion: String {
@@ -54,6 +56,7 @@ struct SettingsTabView: View {
                     permissionCard
                     linksCard
                     backupCard
+                    diagnosticCard
                     aboutCard
                 }
                 .padding(14)
@@ -468,6 +471,64 @@ struct SettingsTabView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - 一鍵診斷
+
+    private var diagnosticCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("一鍵診斷程式").font(.headline).foregroundStyle(ShibaTheme.navy)
+            Text("檢查配對、迴圈隧道、權限與資料狀態並上傳後台，方便柴柴幫你看問題（不含密碼）。")
+                .font(.caption).foregroundStyle(.secondary)
+            Button {
+                runDiagnostic()
+            } label: {
+                HStack(spacing: 6) {
+                    if uploadingDiagnostic { ProgressView().tint(.white) }
+                    Text(uploadingDiagnostic ? "診斷上傳中…" : "🩺 一鍵診斷並上傳")
+                        .font(.subheadline.weight(.bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ShibaTheme.blue))
+                .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(uploadingDiagnostic)
+        }
+        .padding(16)
+        .shibaCard()
+    }
+
+    private func runDiagnostic() {
+        uploadingDiagnostic = true
+        let tunnelIP = LocalDevVPN.detectedTunnelIP ?? "未連線"
+        let items: [(Bool, String)] = [
+            (pairing.hasPairingFile, "配對憑證：\(pairing.hasPairingFile ? "已載入" : "未配對")"),
+            (LocalDevVPN.isConnected, "迴圈隧道：\(LocalDevVPN.isConnected ? "已連線（\(tunnelIP)）" : "未連線")"),
+            (session.simulated != nil, "模擬定位：\(session.simulated != nil ? "已設定" : "尚未瞬移/握手")"),
+            (true, "定位權限：\(locationStatus)"),
+            (true, "通知權限：\(notificationStatus)"),
+            (true, "路徑庫：\(library.routes.count) 條路線・\(library.footprints.count) 個腳印・\(library.tags.count) 個標籤"),
+        ]
+        let conclusion = items.allSatisfy(\.0) ? "診斷正常" : "診斷有項目需處理"
+        let report = (["【ShiBaGPS iOS 一鍵診斷結果】",
+                       "App 版本：\(appVersion)",
+                       "裝置：\(DiagnosticUpload.deviceModel())",
+                       "系統：iOS \(UIDevice.current.systemVersion)"]
+            + items.enumerated().map { "\($0.offset + 1). \($0.element.0 ? "✅" : "⚠️") \($0.element.1)" })
+            .joined(separator: "\n")
+        Task {
+            let ok = await DiagnosticUpload.upload(
+                appVersion: appVersion,
+                userName: UserDefaults.standard.string(forKey: "shiba.diagnosticUserName") ?? "",
+                conclusion: conclusion, report: report)
+            uploadingDiagnostic = false
+            alertText = ok
+                ? "診斷已上傳後台（\(conclusion)），柴柴會幫你看。"
+                : "診斷上傳失敗，請檢查網路後再試。診斷結果：\n\(report)"
         }
     }
 

@@ -38,9 +38,33 @@ struct ShibaFootprint: Codable, Identifiable, Hashable {
     var name: String
     var latitude: Double
     var longitude: Double
+    var tags: [String] = []
     var pinned: Bool = false
     var createdAt: Date = Date()
     var lastUsedAt: Date? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, latitude, longitude, tags, pinned, createdAt, lastUsedAt
+    }
+
+    init(id: UUID = UUID(), name: String, latitude: Double, longitude: Double,
+         tags: [String] = [], pinned: Bool = false,
+         createdAt: Date = Date(), lastUsedAt: Date? = nil) {
+        self.id = id; self.name = name; self.latitude = latitude; self.longitude = longitude
+        self.tags = tags; self.pinned = pinned; self.createdAt = createdAt; self.lastUsedAt = lastUsedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        latitude = try c.decode(Double.self, forKey: .latitude)
+        longitude = try c.decode(Double.self, forKey: .longitude)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
+    }
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
@@ -79,12 +103,35 @@ final class LibraryStore: ObservableObject {
     @Published var footprints: [ShibaFootprint] = [] { didSet { save() } }
     @Published var tags: [String] = [] { didSet { save() } }
     @Published var draftPoints: [ShibaCoord] = [] { didSet { save() } }
+    /// 🕘 紀錄：最近瞬移點（上限 100）。
+    @Published var teleportHistory: [ShibaFootprint] = [] { didSet { save() } }
 
     private struct Stored: Codable {
         var routes: [ShibaRoute] = []
         var footprints: [ShibaFootprint] = []
         var tags: [String] = []
         var draftPoints: [ShibaCoord] = []
+        var teleportHistory: [ShibaFootprint] = []
+
+        enum CodingKeys: String, CodingKey {
+            case routes, footprints, tags, draftPoints, teleportHistory
+        }
+
+        init(routes: [ShibaRoute] = [], footprints: [ShibaFootprint] = [],
+             tags: [String] = [], draftPoints: [ShibaCoord] = [],
+             teleportHistory: [ShibaFootprint] = []) {
+            self.routes = routes; self.footprints = footprints; self.tags = tags
+            self.draftPoints = draftPoints; self.teleportHistory = teleportHistory
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            routes = try c.decodeIfPresent([ShibaRoute].self, forKey: .routes) ?? []
+            footprints = try c.decodeIfPresent([ShibaFootprint].self, forKey: .footprints) ?? []
+            tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+            draftPoints = try c.decodeIfPresent([ShibaCoord].self, forKey: .draftPoints) ?? []
+            teleportHistory = try c.decodeIfPresent([ShibaFootprint].self, forKey: .teleportHistory) ?? []
+        }
     }
 
     private var fileURL: URL {
@@ -103,13 +150,15 @@ final class LibraryStore: ObservableObject {
             footprints = stored.footprints
             tags = stored.tags
             draftPoints = stored.draftPoints
+            teleportHistory = stored.teleportHistory
         }
         loading = false
     }
 
     private func save() {
         guard !loading else { return }
-        let stored = Stored(routes: routes, footprints: footprints, tags: tags, draftPoints: draftPoints)
+        let stored = Stored(routes: routes, footprints: footprints, tags: tags,
+                            draftPoints: draftPoints, teleportHistory: teleportHistory)
         if let data = try? JSONEncoder().encode(stored) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -220,6 +269,85 @@ final class LibraryStore: ObservableObject {
             route.tags.removeAll { $0 == name }
             return route
         }
+    }
+
+    // MARK: - 匯入合併／紀錄／最佳化
+
+    /// 路線點位序列簽名（重複匯入判斷）。
+    static func routeSignature(_ points: [ShibaCoord]) -> String {
+        points.map { String(format: "%.6f,%.6f", $0.latitude, $0.longitude) }.joined(separator: ";")
+    }
+
+    func isDuplicateRoute(name: String, points: [ShibaCoord]) -> Bool {
+        let sig = Self.routeSignature(points)
+        return routes.contains { $0.name == name && Self.routeSignature($0.points) == sig }
+    }
+
+    /// 匯入合併：相同點位序列略過但補標籤；回傳實際新增數。
+    @discardableResult
+    func mergeImportedRoutes(_ imported: [ShibaRoute]) -> Int {
+        var added = 0
+        for route in imported {
+            let sig = Self.routeSignature(route.points)
+            if let i = routes.firstIndex(where: { Self.routeSignature($0.points) == sig }) {
+                for tag in route.tags where !routes[i].tags.contains(tag) {
+                    routes[i].tags.append(tag)
+                    addTag(tag)
+                }
+            } else {
+                routes.append(route)
+                for tag in route.tags { addTag(tag) }
+                added += 1
+            }
+        }
+        return added
+    }
+
+    @discardableResult
+    func mergeImportedFootprints(_ imported: [ShibaFootprint]) -> Int {
+        var added = 0
+        for fp in imported {
+            let key = "\(fp.name)|\(fp.latitude)|\(fp.longitude)"
+            if footprints.contains(where: { "\($0.name)|\($0.latitude)|\($0.longitude)" == key }) {
+                continue
+            }
+            footprints.append(fp)
+            for tag in fp.tags { addTag(tag) }
+            added += 1
+        }
+        return added
+    }
+
+    func recordTeleport(name: String, coordinate: CLLocationCoordinate2D) {
+        var entry = ShibaFootprint(name: name, latitude: coordinate.latitude,
+                                   longitude: coordinate.longitude)
+        entry.lastUsedAt = Date()
+        teleportHistory.removeAll {
+            abs($0.latitude - coordinate.latitude) < 0.000001
+                && abs($0.longitude - coordinate.longitude) < 0.000001
+        }
+        teleportHistory.insert(entry, at: 0)
+        if teleportHistory.count > 100 {
+            teleportHistory = Array(teleportHistory.prefix(100))
+        }
+    }
+
+    /// 最佳化路線：第一點固定，貪婪最近鄰閉合迴圈總長最短化。
+    static func optimizedPoints(_ points: [ShibaCoord]) -> [ShibaCoord] {
+        guard points.count > 3 else { return points }
+        var remaining = Array(points.dropFirst())
+        var result = [points[0]]
+        while !remaining.isEmpty {
+            let last = result[result.count - 1].coordinate
+            var bestIndex = 0
+            var bestDistance = Double.greatestFiniteMagnitude
+            for (i, candidate) in remaining.enumerated() {
+                let d = distanceMeters(last, candidate.coordinate)
+                if d < bestDistance { bestDistance = d; bestIndex = i }
+            }
+            result.append(remaining.remove(at: bestIndex))
+        }
+        return result
     }
 
     // MARK: - 備份

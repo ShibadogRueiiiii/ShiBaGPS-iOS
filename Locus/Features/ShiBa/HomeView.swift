@@ -60,6 +60,8 @@ struct HomeView: View {
     @State private var showPlaceResults = false
     @State private var isSearchingPlace = false
     @State private var placeQuery = ""
+    @State private var clipboardDetected = false
+    @State private var cloudImportNames: [String] = []
 
     private var isRoutePanel: Bool { panelRaw == "route" }
 
@@ -114,6 +116,23 @@ struct HomeView: View {
         .onAppear {
             session.startLocationUpdates()
             session.speedKmh = speedKmh
+            detectClipboardCoordinate()
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                let names = await CloudImport.checkOnce(library: library)
+                if !names.isEmpty { cloudImportNames = names }
+            }
+        }
+        .onChange(of: panelRaw) { _, value in
+            if value == "teleport" { detectClipboardCoordinate() }
+        }
+        .alert("☁️ 雲端新資料", isPresented: Binding(
+            get: { !cloudImportNames.isEmpty },
+            set: { if !$0 { cloudImportNames = [] } }
+        )) {
+            Button("好", role: .cancel) { cloudImportNames = [] }
+        } message: {
+            Text("已自動匯入：\(cloudImportNames.joined(separator: "、"))")
         }
         .onChange(of: speedKmh) { _, value in session.speedKmh = value }
         .onReceive(session.$simulated) { coordinate in
@@ -521,6 +540,11 @@ struct HomeView: View {
                 ShibaIconButton(systemImage: "magnifyingglass", size: 42) {
                     searchPlace()
                 }
+            }
+            if clipboardDetected {
+                Label("已偵測複製的座標", systemImage: "doc.on.clipboard.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ShibaTheme.blue)
             }
             Text("可輸入座標或地名／景點（城市、鄉鎮、國家、101大樓、羅浮宮、自由女神），按放大鏡搜尋。留空直接起飛，將飛到地圖中央十字位置（\(formatCoordinate(centerCoordinate.latitude, centerCoordinate.longitude))）")
                 .font(.caption)
@@ -1244,6 +1268,8 @@ struct HomeView: View {
         }
         runner.stop()
         session.teleport(to: target, pairing: pairing)
+        library.recordTeleport(
+            name: trimmed.isEmpty ? "地圖中央" : trimmed, coordinate: target)
         withAnimation {
             camera = .region(MKCoordinateRegion(
                 center: target,
@@ -1252,6 +1278,19 @@ struct HomeView: View {
         }
     }
 
+
+    /// 展開瞬移時偵測剪貼簿座標並預填（iOS 可直接讀剪貼簿）。
+    private func detectClipboardCoordinate() {
+        guard panelRaw == "teleport",
+              let text = UIPasteboard.general.string?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              looksLikeCoordinate(text),
+              CoordinateParser.parseOne(text) != nil,
+              text != coordinateText
+        else { return }
+        coordinateText = text
+        clipboardDetected = true
+    }
 
     // MARK: - 地名／景點搜尋
 

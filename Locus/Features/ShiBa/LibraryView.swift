@@ -17,6 +17,8 @@ struct LibraryView: View {
     @State private var selectedIDs: Set<UUID> = []
 
     @State private var showImporter = false
+    @State private var showFolderImporter = false
+    @State private var pendingDuplicate: ImportBundle?
     @State private var showPasteSheet = false
     @State private var showAddFootprint = false
     @State private var showNewTag = false
@@ -33,6 +35,7 @@ struct LibraryView: View {
 
     private var sortMode: ShibaSortMode { ShibaSortMode(rawValue: sortModeRaw) ?? .pinnedFirst }
     private var isRoutes: Bool { subTab == "routes" }
+    private var isHistory: Bool { subTab == "history" }
 
     private var filteredRoutes: [ShibaRoute] {
         var list = library.routes
@@ -69,9 +72,26 @@ struct LibraryView: View {
             .navigationBarHidden(true)
         }
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.xml, .data, .plainText],
+                      allowedContentTypes: [.xml, .data, .plainText, .json, .zip],
                       allowsMultipleSelection: false) { result in
             handleImport(result)
+        }
+        .fileImporter(isPresented: $showFolderImporter,
+                      allowedContentTypes: [.folder],
+                      allowsMultipleSelection: false) { result in
+            handleFolderImport(result)
+        }
+        .confirmationDialog("重複匯入提醒", isPresented: Binding(
+            get: { pendingDuplicate != nil },
+            set: { if !$0 { pendingDuplicate = nil } }
+        ), titleVisibility: .visible) {
+            Button("仍要匯入") {
+                if let bundle = pendingDuplicate { applyImport(bundle, force: true) }
+                pendingDuplicate = nil
+            }
+            Button("取消", role: .cancel) { pendingDuplicate = nil }
+        } message: {
+            Text("這條路線已存在（名稱與點位相同），仍要再匯入一份嗎？")
         }
         .sheet(isPresented: $showPasteSheet) { pasteSheet }
         .sheet(isPresented: $showAddFootprint) { addFootprintSheet }
@@ -149,7 +169,17 @@ struct LibraryView: View {
             Spacer()
             if isRoutes {
                 headerButton("匯入路線", icon: "square.and.arrow.down") { showImporter = true }
+                headerButton("匯入資料夾", icon: "folder") { showFolderImporter = true }
                 headerButton("貼上座標", icon: "doc.on.clipboard") { showPasteSheet = true }
+            } else if isHistory {
+                headerButton("清空紀錄", icon: "trash") {
+                    library.teleportHistory = []
+                    for route in library.routes where route.lastUsedAt != nil {
+                        var updated = route
+                        updated.lastUsedAt = nil
+                        library.updateRoute(updated)
+                    }
+                }
             } else {
                 headerButton("新增腳印", icon: "plus.circle") { showAddFootprint = true }
             }
@@ -175,6 +205,7 @@ struct LibraryView: View {
         HStack(spacing: 0) {
             subTabButton(title: "👣 腳印", value: "footprints")
             subTabButton(title: "🛣 路線", value: "routes")
+            subTabButton(title: "🕘 紀錄", value: "history")
         }
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ShibaTheme.card))
@@ -286,7 +317,9 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var contentList: some View {
-        if isRoutes {
+        if isHistory {
+            historyList
+        } else if isRoutes {
             if filteredRoutes.isEmpty {
                 emptyState(icon: "road.lanes",
                            title: "還沒有路線",
@@ -390,6 +423,12 @@ struct LibraryView: View {
                         library.updateRoute(updated)
                     }
                     cardIcon("tag") { tagRoute = route }
+                    cardIcon("wand.and.stars") {
+                        var updated = route
+                        updated.points = LibraryStore.optimizedPoints(route.points)
+                        library.updateRoute(updated)
+                        alertText = "已最佳化路線「\(route.name)」：第一點固定，點位順序改為閉合迴圈總長最短。"
+                    }
                     cardIcon("square.and.arrow.up") { shareRoute = route }
                     cardIcon("pencil") { editRoute = route }
                     cardIcon("trash", tint: ShibaTheme.red) {
@@ -513,19 +552,100 @@ struct LibraryView: View {
 
     // MARK: - 匯入與貼上
 
+    private var historyList: some View {
+        let recentRoutes = library.routes
+            .filter { $0.lastUsedAt != nil }
+            .sorted { ($0.lastUsedAt ?? .distantPast) > ($1.lastUsedAt ?? .distantPast) }
+            .prefix(100)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                Text("👣 最近瞬移（上限 100）").font(.headline).foregroundStyle(ShibaTheme.navy)
+                if library.teleportHistory.isEmpty {
+                    Text("還沒有瞬移紀錄。").font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(library.teleportHistory.prefix(100)) { entry in
+                    footprintCard(entry)
+                }
+                Text("🛣 最近執行路線（上限 100）").font(.headline).foregroundStyle(ShibaTheme.navy)
+                if recentRoutes.isEmpty {
+                    Text("還沒有執行紀錄。").font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(Array(recentRoutes)) { route in
+                    routeCard(route)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func applyImport(_ bundle: ImportBundle, force: Bool = false) {
+        var routes = bundle.routes
+        if force {
+            for route in routes { library.addRoute(name: route.name, points: route.points) }
+            alertText = "已匯入 \(routes.count) 條路線。"
+            return
+        }
+        let addedRoutes = library.mergeImportedRoutes(routes)
+        let addedFootprints = library.mergeImportedFootprints(bundle.footprints)
+        alertText = "匯入完成：新增 \(addedRoutes) 條路線、\(addedFootprints) 個腳印（重複的自動略過並補標籤）。"
+    }
+
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
-            do {
-                let coords = try GPXCodec.parse(url)
-                // 路線名稱一律用來源檔名（去副檔名），不被 GPX 內部名稱蓋掉。
-                let name = url.deletingPathExtension().lastPathComponent
-                library.addRoute(name: name, points: coords.map { ShibaCoord($0) })
-                alertText = "已匯入路線「\(name)」，共 \(coords.count) 個點位。"
-            } catch {
-                alertText = "匯入失敗：\(error.localizedDescription)"
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url),
+                  let bundle = ExternalImport.parse(data: data, fileName: url.lastPathComponent)
+            else {
+                alertText = "匯入失敗：無法解析這個檔案（支援 GPX、易移備份、AutoFarm .route.json／備份 ZIP）。"
+                return
             }
+            if bundle.routes.count == 1, bundle.footprints.isEmpty,
+               let route = bundle.routes.first,
+               library.isDuplicateRoute(name: route.name, points: route.points) {
+                pendingDuplicate = bundle
+                return
+            }
+            applyImport(bundle)
+        case .failure(let error):
+            alertText = "匯入失敗：\(error.localizedDescription)"
+        }
+    }
+
+    /// 資料夾遞迴匯入 GPX：資料夾名即標籤、路線名=檔名（去副檔名）。
+    private func handleFolderImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let root = urls.first else { return }
+            let accessing = root.startAccessingSecurityScopedResource()
+            defer { if accessing { root.stopAccessingSecurityScopedResource() } }
+            var imported: [ShibaRoute] = []
+            let enumerator = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey])
+            while let fileURL = enumerator?.nextObject() as? URL {
+                guard fileURL.pathExtension.lowercased() == "gpx",
+                      let data = try? Data(contentsOf: fileURL) else { continue }
+                let coords = ExternalImport.parseGPXText(String(decoding: data, as: UTF8.self))
+                guard !coords.isEmpty else { continue }
+                var route = ShibaRoute(
+                    name: fileURL.deletingPathExtension().lastPathComponent,
+                    points: coords.map { ShibaCoord($0) })
+                let folderName = fileURL.deletingLastPathComponent().lastPathComponent
+                if folderName != root.lastPathComponent {
+                    route.tags = [folderName]
+                } else {
+                    route.tags = [root.lastPathComponent]
+                }
+                imported.append(route)
+            }
+            guard !imported.isEmpty else {
+                alertText = "資料夾裡沒有可匯入的 GPX 路線。"
+                return
+            }
+            let added = library.mergeImportedRoutes(imported)
+            alertText = "資料夾匯入完成：共 \(imported.count) 條 GPX，新增 \(added) 條（資料夾名已加為標籤）。"
         case .failure(let error):
             alertText = "匯入失敗：\(error.localizedDescription)"
         }
