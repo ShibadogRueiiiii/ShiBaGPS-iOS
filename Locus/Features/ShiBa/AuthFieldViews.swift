@@ -141,7 +141,8 @@ struct LoginCard: View {
 /// 版本紀錄（只登入用戶；最新到最舊，每版加一條）。
 struct ChangelogView: View {
     static let entries: [(String, String)] = [
-        ("1.4.13", "田地登記選花新增番紅花白/黃/紅/藍四色。"),
+        ("1.4.14", "田地登記選花番紅花只有白/黃/藍三色，移除紅色番紅花。"),
+        ("1.4.13", "田地登記選花新增番紅花。"),
         ("1.4.12", "登入系統（共用安卓後端、註冊審核）、田地登記連動（預留/第一顆剛開/已全開/新花區）、設定田地連結與版本紀錄。"),
         ("1.4.11", "雲端自動匯入刷盆/純點、資料夾遞迴匯入 GPX、易移/AutoFarm 匯入、🕘紀錄、重複匯入提醒、最佳化路線、複製座標偵測、一鍵診斷上傳。"),
         ("1.4.10", "下一個點位快轉、地圖跟隨模擬位置、執行中路線點位圖釘、進度記憶（繼續/重新開始）。"),
@@ -249,7 +250,10 @@ struct FieldExecuteCard: View {
             ForEach(Self.colors, id: \.self) { color in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(Self.flowerOptions, id: \.self) { flower in
+                        // 1.4.14: 番紅花只有白/黃/藍，沒有紅色。
+                        ForEach(Self.flowerOptions.filter {
+                            !(color == "紅色" && $0 == "番紅花")
+                        }, id: \.self) { flower in
                             let label = flower == "櫻花" || flower == "向日葵"
                                 || flower == "紅梅花" || flower == "粉蝶花"
                                 ? flower : "\(color)\(flower)"
